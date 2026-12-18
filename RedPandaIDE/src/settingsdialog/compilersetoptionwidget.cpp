@@ -28,6 +28,7 @@
 #include <QDebug>
 #include <QFileDialog>
 #include <QInputDialog>
+#include <QSignalBlocker>
 
 CompilerSetOptionWidget::CompilerSetOptionWidget(const QString& name, const QString& group,IconsManager *iconsManager, QWidget* parent) :
     SettingsWidget(name,group,iconsManager,parent),
@@ -43,11 +44,21 @@ CompilerSetOptionWidget::CompilerSetOptionWidget(const QString& name, const QStr
     ui->dirTabs->addTab(mCIncludeDirWidget,QObject::tr("C Includes"));
     mCppIncludeDirWidget = new CompilerSetDirectoriesWidget(iconsManager);
     ui->dirTabs->addTab(mCppIncludeDirWidget,QObject::tr("C++ Includes"));
+    ui->optionTabs->closeSelectedTabBottomBorder();
 
     connect(ui->chkUseCustomCompilerParams, &QCheckBox::toggled,
              ui->txtCustomCompileParams, &QPlainTextEdit::setEnabled);
     connect(ui->chkUseCustomLinkParams, &QCheckBox::toggled,
              ui->txtCustomLinkParams, &QPlainTextEdit::setEnabled);
+
+    // The native frame of the compiler arguments editor depends on the rows
+    // above it.  When a compiler set hides the charset/NLS rows, the enabled
+    // editor is left with no visible border (and it stays that way after
+    // switching back to a GCC set).  Draw the frame explicitly with the same
+    // colour the Fusion style uses for a normal text frame.
+    const QString textFrameStyle = QStringLiteral(
+            "QPlainTextEdit { border: 1px solid palette(mid); }");
+    ui->txtCustomCompileParams->setStyleSheet(textFrameStyle);
 
 #ifdef Q_OS_WIN
     ui->txtExecutableSuffix->setReadOnly(true);
@@ -178,6 +189,10 @@ static void loadCompilerSetSettings(PCompilerSet pSet, Ui::CompilerSetOptionWidg
 
 void CompilerSetOptionWidget::doLoad()
 {
+    // Repopulating the combo is not a user selection: it must not run the
+    // currentIndexChanged handler (which saves the previous set) against
+    // widgets that have not been loaded yet.
+    QSignalBlocker blocker(ui->cbCompilerSet);
     ui->cbCompilerSet->clear();
     if (pSettings->compilerSets().size()<=0) {
         ui->btnRenameCompilerSet->setEnabled(false);
@@ -227,8 +242,15 @@ void CompilerSetOptionWidget::on_cbCompilerSet_currentIndexChanged(int index)
 {
     if (index<0)
         return;
+    // Keep the edits made to the outgoing set before another set is loaded
+    // into the shared editors.  Besides not losing those edits, this writes
+    // back the normalized option map of the set that was actually displayed;
+    // otherwise the old widgets could be read later for the wrong set.
+    if (index != pSettings->compilerSets().defaultIndex()) {
+        saveCurrentCompilerSet();
+        pSettings->compilerSets().setDefaultIndex(index);
+    }
     setSettingsChanged();
-    pSettings->compilerSets().setDefaultIndex(index);
     disconnectInputs();
     reloadCurrentCompilerSet();
     connectInputs();

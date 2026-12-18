@@ -246,7 +246,7 @@
         <number>2</number>
        </property>
        <item>
-        <widget class="QTabWidget" name="dirTabs">
+        <widget class="ClosedTabWidget" name="dirTabs">
          <property name="currentIndex">
           <number>-1</number>
          </property>
@@ -488,6 +488,12 @@
    <class>CompileArgumentsWidget</class>
    <extends>QTabWidget</extends>
    <header location="global">src/widgets/compileargumentswidget.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>ClosedTabWidget</class>
+   <extends>QTabWidget</extends>
+   <header location="global">src/widgets/framedtabbar.h</header>
    <container>1</container>
   </customwidget>
  </customwidgets>

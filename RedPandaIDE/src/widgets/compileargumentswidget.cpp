@@ -15,6 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "compileargumentswidget.h"
+#include "framedtabbar.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -31,6 +32,12 @@ CompileArgumentsWidget::CompileArgumentsWidget(QWidget *parent) :
 
 CompileArgumentsWidget::~CompileArgumentsWidget()
 {
+}
+
+void CompileArgumentsWidget::closeSelectedTabBottomBorder()
+{
+    if (!dynamic_cast<ClosedTabBar*>(tabBar()))
+        setTabBar(new ClosedTabBar(this));
 }
 
 QMap<QString, QString> CompileArgumentsWidget::arguments( bool includeUnset) const
