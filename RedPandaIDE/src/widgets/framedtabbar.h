@@ -49,6 +49,9 @@ protected:
         // logical pixel above bottom() meets the outline of the other tabs.
         painter.drawLine(tab.left() + 1, tab.bottom() - 1,
                          tab.right() - 1, tab.bottom() - 1);
+        // Below the tab outline Fusion leaves a short gap before the left
+        // border of the pane starts.  Continue that border down to the pane.
+        painter.drawLine(0, tab.bottom(), 0, height() - 1);
     }
 };
 

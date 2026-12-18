@@ -51,14 +51,16 @@ CompilerSetOptionWidget::CompilerSetOptionWidget(const QString& name, const QStr
     connect(ui->chkUseCustomLinkParams, &QCheckBox::toggled,
              ui->txtCustomLinkParams, &QPlainTextEdit::setEnabled);
 
-    // The native frame of the compiler arguments editor depends on the rows
-    // above it.  When a compiler set hides the charset/NLS rows, the enabled
-    // editor is left with no visible border (and it stays that way after
-    // switching back to a GCC set).  Draw the frame explicitly with the same
-    // colour the Fusion style uses for a normal text frame.
+    // The native frames of the compiler/linker arguments editors depend on
+    // the rows above them.  When a compiler set hides the charset/NLS rows,
+    // the enabled compiler arguments editor loses its border (and it stays
+    // that way after switching back to a GCC set); the disabled linker
+    // arguments editor can miss its left border as well.  Draw both frames
+    // explicitly with the same colour the Fusion style uses for normal text.
     const QString textFrameStyle = QStringLiteral(
             "QPlainTextEdit { border: 1px solid palette(mid); }");
     ui->txtCustomCompileParams->setStyleSheet(textFrameStyle);
+    ui->txtCustomLinkParams->setStyleSheet(textFrameStyle);
 
 #ifdef Q_OS_WIN
     ui->txtExecutableSuffix->setReadOnly(true);
