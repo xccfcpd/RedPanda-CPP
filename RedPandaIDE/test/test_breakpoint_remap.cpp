@@ -1387,6 +1387,44 @@ void TestBreakpointRemap::test_breakpointEnabledColumnAndModelState()
                            QStringLiteral("x"), Qt::EditRole));
 }
 
+// A file reloaded from disk has no undo that could restore a deleted line.
+// Its old breakpoint must not stay on the unrelated line that inherits the
+// old line number, while the breakpoint of the code that only moved follows it.
+void TestBreakpointRemap::test_diskReloadDropsBreakpointWhoseCodeWasDeleted()
+{
+    const QString filename = QStringLiteral("reload.cpp");
+    QStringList before({
+        "int main() {",
+        "    int alpha = 1;",
+        "    int beta = 2;",
+        "    int gamma = 3;",
+        "    return alpha + beta + gamma;",
+        "}"});
+    BreakpointModel model;
+    addBreakpoint(model, filename, before, 2);
+    PBreakpoint survivor = addBreakpoint(model, filename, before, 4);
+    QStringList after({
+        "int main() {",
+        "    int alpha = 1;",
+        "    int gamma = 3;",
+        "    return alpha + beta + gamma;",
+        "}"});
+    model.reanchorBreakpoints(filename, after, false);
+    model.removeUnanchoredBreakpoints(filename, after, false);
+    QCOMPARE(model.breakpoints(false).count(), 1);
+    QCOMPARE(model.breakpoints(false)[0], survivor);
+    QCOMPARE(survivor->line, 3);
+    // A line that was only wrapped by a formatter still holds the code and must
+    // not be mistaken for the deleted-line case.
+    const QString oldCode = breakpointFingerprint(
+                QStringLiteral("int veryLongVariableName = computeSomethingWithAVeryLongName(1, 2, 3, 4, 5, 6);"));
+    const QStringList split({
+        QStringLiteral("    int veryLongVariableName ="),
+        QStringLiteral("        computeSomethingWithAVeryLongName(1, 2, 3, 4, 5, 6);")});
+    QVERIFY(breakpointAnchorStillOnCode(split,0,oldCode));
+    QVERIFY(!breakpointAnchorStillOnCode(split,1,oldCode));
+}
+
 // A formatter can join the continuation lines of a split statement.  The
 // breakpoints of two continuation lines must not both be re-anchored to the
 // joined line, or undoing the format loses one of them (the gutter only draws

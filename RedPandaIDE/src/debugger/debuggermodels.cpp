@@ -318,6 +318,20 @@ void BreakpointModel::reanchorBreakpoints(const QString &filename, const QString
     }
 }
 
+void BreakpointModel::removeUnanchoredBreakpoints(const QString &filename,
+                                                  const QStringList &content,
+                                                  bool forProject)
+{
+    QList<PBreakpoint>& list = forProject ? mProjectBreakpoints : mBreakpoints;
+    for (int i=list.count()-1;i>=0;--i) {
+        PBreakpoint breakpoint = list[i];
+        if (!breakpoint || breakpoint->filename!=filename)
+            continue;
+        if (!breakpointAnchorStillOnCode(content,breakpoint->line,breakpoint->fingerprint))
+            removeBreakpoint(i,forProject);
+    }
+}
+
 void BreakpointModel::removeBreakpointFromRemovedHistory(const PBreakpoint &breakpoint,
                                                         bool forProject)
 {

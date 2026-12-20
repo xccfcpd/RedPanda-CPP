@@ -197,6 +197,10 @@ public:
     // The breakpoint model uses it to restore the breakpoints a line deletion
     // removed when that deletion itself is undone.
     bool isUndoingOrRedoing() const noexcept;
+    // True while loadFile() is reading the document from disk.  On such a
+    // reload a breakpoint whose code disappeared from the file must not stay
+    // attached to whatever line now has its old number.
+    bool isReloadingFile() const noexcept { return mReloadingFile; }
     void setIsNew(bool isNew) noexcept { mIsNew = isNew; }
 
     void loadFile(QString filename = "", bool parse = true);
@@ -607,6 +611,7 @@ private:
     // Set for the whole duration of doUndo()/doRedo(), including the ordinary
     // line-by-line ones (see isUndoingOrRedoing()).
     bool mUndoingOrRedoing = false;
+    bool mReloadingFile = false;
     QDateTime mBackupTime;
     QFile* mBackupFile;
     QByteArray mEditorEncoding; // the encoding type set by the user

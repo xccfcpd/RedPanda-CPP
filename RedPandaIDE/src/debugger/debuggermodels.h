@@ -173,6 +173,10 @@ public:
     // versions).
     void reanchorBreakpoints(const QString& filename, const QStringList& content, bool forProject,
                              bool keepRemovedHistory = false);
+    // Remove breakpoints of a file reloaded from disk whose anchored code no
+    // longer exists; otherwise an identical numeric line would inherit them.
+    void removeUnanchoredBreakpoints(const QString& filename, const QStringList& content,
+                                     bool forProject);
     // Moving the breakpoints stored on an empty line (from an old config, for
     // instance) to the nearest line that can hold a breakpoint, and refreshing
     // their anchors.  Called when an editor shows the file.

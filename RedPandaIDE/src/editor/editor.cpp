@@ -413,6 +413,11 @@ void Editor::loadFile(QString filename, bool parse) {
     CharPos oldCaret = caretPos();
     int oldTopLine = topLine();
     const int oldTopSegment = topSegment();
+    const bool oldReloadingFile = mReloadingFile;
+    mReloadingFile = true;
+    auto reloadingGuard = finally([this, oldReloadingFile] {
+        mReloadingFile = oldReloadingFile;
+    });
     QMap<int,ReformatAnchor> anchors = anchorLines();
     anchors.insert(oldCaret.line, lineAnchor(oldCaret.line));
     anchors.insert(oldTopLine, lineAnchor(oldTopLine));

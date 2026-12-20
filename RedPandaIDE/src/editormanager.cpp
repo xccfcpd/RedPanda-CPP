@@ -130,6 +130,11 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
         clearBreakpointHistory(e);
         pMainWindow->debugger()->breakpointModel()->reanchorBreakpoints(filename, content, inProject,
                                                                       e->isRestoringContentByUndoRedo());
+        // A reload from disk has no undo history for the removed text.  Do not
+        // leave its breakpoint on whichever unrelated line inherited the number.
+        if (e->isReloadingFile() && !e->isRestoringContentByUndoRedo())
+            pMainWindow->debugger()->breakpointModel()->removeUnanchoredBreakpoints(
+                        filename,content,inProject);
         pMainWindow->bookmarkModel()->moveBookmarksInFile(filename, markerLineMap, content.count(), inProject,
                                                           e->isRestoringContentByUndoRedo());
         // The carets follow the same map: their line bookkeeping is skipped while

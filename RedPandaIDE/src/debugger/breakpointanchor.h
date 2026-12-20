@@ -412,6 +412,29 @@ inline int findStartOfSplitLine(const QStringList& content, const QString& code)
     return -1;
 }
 
+// Whether the stored anchor still describes the code at "line".  Unlike
+// reanchorBreakpoint(), this is used only after a reload from disk, where a
+// missing piece of code must not leave a breakpoint on an unrelated line that
+// merely inherited its old number.  A line that was merged with neighbours or
+// a statement split across lines still holds the code and is accepted.
+inline bool breakpointAnchorStillOnCode(const QStringList& content, int line,
+                                        const QString& fingerprint)
+{
+    if (line<0 || line>=content.count())
+        return false;
+    if (fingerprint.isEmpty()
+            || fingerprint==contentContextFingerprint(content,line))
+        return true;
+    const QString code = lineFingerprintOf(fingerprint);
+    const QString current = contentFingerprint(content,line);
+    if (code.isEmpty() || current.isEmpty())
+        return false;
+    if (current.contains(code))
+        return true;
+    // A formatter can split the old line; the first piece is still its code.
+    return code.startsWith(current) && findStartOfSplitLine(content,code)==line;
+}
+
 // What re-anchoring one breakpoint gives: the line it is on now, the anchor to
 // store from now on, and whether any of the two changed.
 struct ReanchoredBreakpoint {
