@@ -4872,7 +4872,12 @@ bool Editor::canUndoBreakpoint() const
 
 bool Editor::canRedoBreakpoint() const
 {
-    return mLastActionWasBreakpoint && mBreakpointCanRedoFunc
+    // After undoBreakpointAction() has moved the toggle to the redo history,
+    // mLastUndoWasBreakpoint is the state that advertises it.  In particular
+    // the action must be enabled when updateEditorActions() runs from inside
+    // the undo callback, before doUndo() returns to its caller.
+    return (mLastActionWasBreakpoint || mLastUndoWasBreakpoint)
+            && mBreakpointCanRedoFunc
             && mBreakpointCanRedoFunc(this);
 }
 
@@ -5868,11 +5873,14 @@ void Editor::doUndo()
         // Undoing the toggle makes the toggle no longer the last action: the next
         // Ctrl+Z must undo the text again, not an older breakpoint toggle.
         mLastActionWasBreakpoint = false;
+        // The undo callback refreshes the actions before it returns.  Publish the
+        // redoable state first, otherwise the Redo action is still disabled when
+        // the callback refreshes it and Ctrl+Y can never redo the toggle.
+        mLastUndoWasBreakpoint = true;
         if (mBreakpointUndoFunc && mBreakpointUndoFunc(this)) {
-            // ...but Ctrl+Y right after it must redo that toggle.
-            mLastUndoWasBreakpoint = true;
             return;
         }
+        mLastUndoWasBreakpoint = false;
     }
     mLastUndoWasBreakpoint = false;
     // Tell the models that this is an undo, including the ordinary line-by-line
@@ -5903,8 +5911,13 @@ void Editor::doRedo()
     if (mLastUndoWasBreakpoint) {
         // Right after undoing a toggle, Ctrl+Y redoes that toggle.
         mLastUndoWasBreakpoint = false;
+        // After a successful redo the toggle is the last action again, so the
+        // next Ctrl+Z can undo it and the next Ctrl+Y falls back to the text
+        // redo stack when no breakpoint redo is left.
+        mLastActionWasBreakpoint = true;
         if (mBreakpointRedoFunc && mBreakpointRedoFunc(this))
             return;
+        mLastActionWasBreakpoint = false;
     }
     if (mLastActionWasBreakpoint) {
         // Redoing the toggle makes it the last action again only for this step; a

@@ -1472,13 +1472,27 @@ void TestBreakpointRemap::test_breakpointToggleUsesApplicationUndo()
     mEditor->setContent(QStringList({"a;","b;"}));
     int undoCount = 0;
     int redoCount = 0;
+    bool canUndo = false;
+    bool canRedo = false;
     mEditor->setBreakpointHistoryFuncs(
-                [&undoCount](Editor*) { ++undoCount; return true; },
-                [&redoCount](Editor*) { ++redoCount; return true; });
+                [&undoCount, &canUndo, &canRedo](Editor*) {
+                    ++undoCount; canUndo = false; canRedo = true; return true; },
+                [&redoCount, &canUndo, &canRedo](Editor*) {
+                    ++redoCount; canUndo = true; canRedo = false; return true; },
+                [&canUndo](const Editor*) { return canUndo; },
+                [&canRedo](const Editor*) { return canRedo; });
     mEditor->addBreakpoint(1);
+    canUndo = true;
+    QVERIFY(mEditor->canUndoBreakpoint());
+    QVERIFY(!mEditor->canRedoBreakpoint());
     mEditor->undo();
     QCOMPARE(undoCount, 1);
+    // The Undo action refreshes while it is still running. The Redo action must
+    // already be enabled at that point, otherwise Ctrl+Y can never redo a toggle.
+    QVERIFY(mEditor->canRedoBreakpoint());
     mEditor->redo();
     QCOMPARE(redoCount, 1);
+    QVERIFY(mEditor->canUndoBreakpoint());
+    QVERIFY(!mEditor->canRedoBreakpoint());
     mEditor->setBreakpointHistoryFuncs(nullptr, nullptr);
 }
