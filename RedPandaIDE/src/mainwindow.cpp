@@ -6936,6 +6936,10 @@ void MainWindow::onRunFinished()
 void MainWindow::onRunPausingForFinish()
 {
     updateCompileActions();
+    // CompilerManager clears its runner when the console pauser announces this
+    // state, and disconnects onRunFinished().  Refresh the title here or it keeps
+    // showing [正在运行] after the program has actually finished.
+    updateAppTitle();
 }
 
 void MainWindow::onRunProblemFinished()
@@ -7418,8 +7422,15 @@ void MainWindow::onParseFinished(int total, int)
                                   .arg(total).arg(parseTime));
     }
     mParsingCount--;
-    if (mParsingCount == 0 && mQuitting)
+    if (mParsingCount == 0 && mQuitting) {
         this->close();
+        // closeEvent() hid the window when the first close request arrived while
+        // the parser was still running and ignored that event.  Closing a window
+        // that is already hidden does not emit lastWindowClosed(), so the event
+        // loop would keep running without any visible window.  End the loop now
+        // that the parser count has reached zero.
+        QCoreApplication::quit();
+    }
 }
 
 void MainWindow::onEvalValueReady(const QString& value)
