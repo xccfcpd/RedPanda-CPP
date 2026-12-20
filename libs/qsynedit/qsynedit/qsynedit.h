@@ -241,6 +241,9 @@ public:
     int caretLine() const {
         return mCaretLine;
     }
+    // Backward-compatible aliases for application code written against the
+    // pre-4.0 names (kept so the custom tests and plugins keep compiling).
+    CharPos caretXY() const { return caretPos(); }
 
     void invalidateGutter();
     void invalidateGutterLine(int line);
@@ -352,6 +355,7 @@ public:
         setCaretPos({mCaretCh,line});
     }
     void setCaretPos(const CharPos& pos);
+    void setCaretXY(const CharPos& pos) { setCaretPos(pos); }
     void setCaretPosCentered(const CharPos& pos);
     void setCaretAndSelection(const CharPos& posCaret,
                               const CharPos& posSelBegin,
@@ -556,6 +560,8 @@ public:
     // and does not mark the document modified).
     void loadContent(const QString& text);
     void loadContent(const QStringList& text);
+    void setContent(const QString& text) { loadContent(text); }
+    void setContent(const QStringList& text) { loadContent(text); }
 
     // True when the current document is too large to be lexed as a whole.
     // In this mode the editor skips the full-document syntax scan (one syntax

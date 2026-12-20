@@ -13089,7 +13089,7 @@ void TestQSyneditCpp::test_tab_boundaries_font_independent()
     }
 }
 
-﻿// The lines are merged on the current one and the next line is empty: QSynEdit
+// The lines are merged on the current one and the next line is empty: QSynEdit
 // removes the next line (QSynEdit::shouldDeleteNextLine() returns true), which
 // reports it by itself. The line that disappears is the next one.
 void TestQSyneditCpp::test_merge_with_next_line_reports_the_deleted_line()

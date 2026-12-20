@@ -2,7 +2,7 @@
 
 #include "src/debugger/breakpointanchor.h"
 #include "src/debugger/debuggermodels.h"
-#include "src/editor.h"
+#include "src/editor/editor.h"
 #include "src/reformatter/astyleformatter.h"
 #include "src/reformatter/basereformatter.h"
 #include "src/reformatter/clangformatreformatter.h"

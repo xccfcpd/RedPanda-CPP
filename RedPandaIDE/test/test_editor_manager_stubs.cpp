@@ -7,11 +7,10 @@
 #include "src/utils/parser.h"
 
 MainWindow *pMainWindow = nullptr;
-Settings *pSettings = nullptr;
 
 const QMetaObject Debugger::staticMetaObject = QMetaObject{};
 
-void Debugger::addBreakpoint(int, const QString &, bool) {}
+void Debugger::addBreakpoint(int, const QString &, bool, const QString &) {}
 void Debugger::removeBreakpoint(int, const QString &, bool) {}
 void Debugger::deleteBreakpoints(const QString &, bool) {}
 void Debugger::setIsForProject(bool) {}
@@ -129,10 +128,6 @@ void TodoParser::parseFile(const QString &, bool) {}
 
 void TodoModel::setIsForProject(bool) {}
 
-void BreakpointModel::onFileInsertLines(const QString &, int, int, bool) {}
-void BreakpointModel::onFileDeleteLines(const QString &, int, int, bool) {}
-void BreakpointModel::onFileLineMoved(const QString &, int, int, bool) {}
-void BreakpointModel::renameBreakpointFilenames(const QString &, const QString &, bool) {}
 
 void OJProblemSetModel::updateProblemAnswerFilename(const QString &, const QString &) {}
 
@@ -182,3 +177,19 @@ QStringList getExecutableSearchPaths()
 {
     return {};
 }
+
+// Additional stubs required by the merged upstream + custom EditorManager code.
+QString findProgramInPath(const QString &) { return {}; }
+ProjectModel* Project::model() { return nullptr; }
+void ProjectModel::refreshIcon(const QString &) {}
+DirSettings &Settings::dirs()
+{
+    qFatal("Settings::dirs() is not available in the editor test stub");
+    static DirSettings *dummy = nullptr;
+    return *dummy;
+}
+bool Debugger::isForProject() const { return false; }
+Editor* Project::unitEditor(const PProjectUnit &) const { return nullptr; }
+Editor* Project::unitEditor(const ProjectUnit *) const { return nullptr; }
+void Debugger::deleteBreakpoints(bool) {}
+void Debugger::removeBreakpoint(int, bool) {}

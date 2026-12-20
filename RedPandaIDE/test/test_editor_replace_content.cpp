@@ -1,7 +1,7 @@
 #include "test_editor_replace_content.h"
 
 #include "src/caretlist.h"
-#include "src/editor.h"
+#include "src/editor/editor.h"
 #include "src/debugger/breakpointanchor.h"
 #include "src/settings/editorsettings.h"
 

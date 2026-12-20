@@ -24,7 +24,7 @@ class StaticReformatter : public BaseReformatter
 public:
     StaticReformatter(const QString &content): mContent(content) { }
 
-    QString refomat(const QString &, QString &, bool &isOk) override
+    QString reformat(const QString &, QString &, bool &isOk) override
     {
         isOk = true;
         return mContent;

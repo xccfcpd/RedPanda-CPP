@@ -1,6 +1,6 @@
 #include "test_bookmark_remap.h"
 
-#include "src/editor.h"
+#include "src/editor/editor.h"
 #include "src/widgets/bookmarkmodel.h"
 
 #include <QTest>

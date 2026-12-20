@@ -411,6 +411,7 @@ target_qt_plain_cpp(test-widgets
     src/parser/statementmodel
 
     src/editor/cppexpressionextractor
+    src/editoranchors
 
     src/utils
     src/utils/escape
@@ -627,6 +628,7 @@ target_qt_plain_cpp(test-refactor
     src/parser/parserutils
     src/parser/statementmodel
     src/editor/cppexpressionextractor
+    src/editoranchors
     src/refactor/cpprefactor
     src/utils
     src/utils/escape
