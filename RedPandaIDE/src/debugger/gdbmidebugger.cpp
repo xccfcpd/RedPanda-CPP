@@ -28,13 +28,71 @@
 const QRegularExpression GDBMIDebuggerClient::REGdbSourceLine("^(\\d)+\\s+in\\s+(.+)$");
 static TextDecoder Utf8Decoder=TextDecoder::decoderForUtf8();
 
-QString fromUtf8OrLocal8Bit(const QByteArray& bytes) {
+// Fields returned by GDBMIResultParser have already had their MI/C escapes
+// decoded into the original bytes. Only turn those bytes into text; scanning
+// them for backslash escapes again corrupts values containing '\' or "\123".
+static QString decodeGdbOutput(const QByteArray& bytes) {
+    auto [result,value]= Utf8Decoder.decode(bytes);
+    if (!result)
+        value = QString::fromLocal8Bit(bytes);
+    return value;
+}
+
+// GDB prints a value as escaped text. After the MI string parser removes the
+// outer layer, string values such as "\326\320" or "C:\\new" still contain
+// C-style escapes meant to be interpreted once more. This is different from a
+// variable name or a console record, whose bytes the parser already restored.
+static QByteArray unescapeGdbText(const QByteArray& bytes) {
     QByteArray stringValue;
     const char *p=bytes.data();
     while (*p!=0) {
         if (*p=='\\' && *(p+1)!=0) {
             p++;
             switch (*p) {
+            case '\'':
+                stringValue+=0x27;
+                p++;
+                break;
+            case '"':
+                stringValue+=0x22;
+                p++;
+                break;
+            case '?':
+                stringValue+=0x3f;
+                p++;
+                break;
+            case '\\':
+                stringValue+=0x5c;
+                p++;
+                break;
+            case 'a':
+                stringValue+=0x07;
+                p++;
+                break;
+            case 'b':
+                stringValue+=0x08;
+                p++;
+                break;
+            case 'f':
+                stringValue+=0x0c;
+                p++;
+                break;
+            case 'n':
+                stringValue+=0x0a;
+                p++;
+                break;
+            case 'r':
+                stringValue+=0x0d;
+                p++;
+                break;
+            case 't':
+                stringValue+=0x09;
+                p++;
+                break;
+            case 'v':
+                stringValue+=0x0b;
+                p++;
+                break;
             case '0':
             case '1':
             case '2':
@@ -56,16 +114,26 @@ QString fromUtf8OrLocal8Bit(const QByteArray& bytes) {
                 p+=i;
                 break;
             }
+            default:
+                stringValue+=*p;
+                p++;
+                break;
             }
         } else {
             stringValue+=*p;
             p++;
         }
     }
-    auto [result,value]= Utf8Decoder.decode(stringValue);
-    if (!result)
-            value = QString::fromLocal8Bit(stringValue);
-     return value;
+    return stringValue;
+}
+
+static QString decodeGdbPrintable(const QByteArray& bytes) {
+    return decodeGdbOutput(unescapeGdbText(bytes));
+}
+
+// A raw MI error record has not passed through the MI string parser yet.
+static QString fromGdbEscapedOutput(const QByteArray& bytes) {
+    return decodeGdbOutput(unescapeGdbText(bytes));
 }
 
 GDBMIDebuggerClient::GDBMIDebuggerClient(
@@ -430,8 +498,8 @@ void GDBMIDebuggerClient::handleLocalVariables(const QList<GDBMIResultParser::Pa
     QStringList locals;
     foreach (const GDBMIResultParser::ParseValue& varValue, variables) {
         GDBMIResultParser::ParseObject varObject = varValue.object();
-        QString name = fromUtf8OrLocal8Bit(varObject["name"].value());
-        QString value = fromUtf8OrLocal8Bit(varObject["value"].value());
+        QString name = decodeGdbOutput(varObject["name"].value());
+        QString value = decodeGdbPrintable(varObject["value"].value());
 
         locals.append(
                     QString("%1 = %2")
@@ -542,10 +610,10 @@ void GDBMIDebuggerClient::handleListVarChildren(const GDBMIResultParser::ParseOb
     emit prepareVarChildren(parentName,parentNumChild,hasMore);
     foreach(const GDBMIResultParser::ParseValue& child, children) {
         GDBMIResultParser::ParseObject childObj = child.object();
-        QString name = fromUtf8OrLocal8Bit(childObj["name"].value());
+        QString name = decodeGdbOutput(childObj["name"].value());
         QString exp = childObj["exp"].value();
         int numChild = childObj["numchild"].intValue(0);
-        QString value = fromUtf8OrLocal8Bit(childObj["value"].value());
+        QString value = decodeGdbPrintable(childObj["value"].value());
         QString type = childObj["type"].value();
         bool childHasMore = childObj["has_more"].value() != "0";
         emit addVarChild(parentName,
@@ -564,9 +632,9 @@ void GDBMIDebuggerClient::handleCreateVar(const GDBMIResultParser::ParseObject &
     if (!mCurrentCmd)
         return;
     QString expression = mCurrentCmd->params;
-    QString name = fromUtf8OrLocal8Bit(multiVars["name"].value());
+    QString name = decodeGdbOutput(multiVars["name"].value());
     int numChild = multiVars["numchild"].intValue(0);
-    QString value = fromUtf8OrLocal8Bit(multiVars["value"].value());
+    QString value = decodeGdbPrintable(multiVars["value"].value());
     QString type = multiVars["type"].value();
     bool hasMore = multiVars["has_more"].value() != "0";
     emit varCreated(expression,name,numChild,value,type,hasMore);
@@ -576,11 +644,11 @@ void GDBMIDebuggerClient::handleUpdateVarValue(const QList<GDBMIResultParser::Pa
 {
     foreach (const GDBMIResultParser::ParseValue& value, changes) {
         GDBMIResultParser::ParseObject obj = value.object();
-        QString name = obj["name"].value();
-        QString val = obj["value"].value();
+        QString name = decodeGdbOutput(obj["name"].value());
+        QString val = decodeGdbPrintable(obj["value"].value());
         QString inScope = obj["in_scope"].value();
         bool typeChanged = (obj["type_changed"].value()=="true");
-        QString newType = obj["new_type"].value();
+        QString newType = decodeGdbOutput(obj["new_type"].value());
         int newNumChildren = obj["new_num_children"].intValue(-1);
         bool hasMore = (obj["has_more"].value() == "1");
         emit varValueUpdated(name,val,inScope,typeChanged,newType,newNumChildren,
@@ -696,7 +764,7 @@ void GDBMIDebuggerClient::processConsoleOutput(const QByteArray& line)
                 p++;
             }
         }
-        mConsoleOutput.append(fromUtf8OrLocal8Bit(stringValue));
+        mConsoleOutput.append(decodeGdbOutput(stringValue));
     }
 }
 
@@ -741,7 +809,7 @@ void GDBMIDebuggerClient::processResult(const QByteArray &result)
         handleLocalVariables(multiValues["variables"].array());
         break;
     case GDBMIResultType::Evaluation:
-        handleEvaluation(multiValues["value"].value());
+        handleEvaluation(decodeGdbPrintable(multiValues["value"].value()));
         break;
     case GDBMIResultType::Memory:
         handleMemory(multiValues["memory"].array());
@@ -846,7 +914,7 @@ void GDBMIDebuggerClient::processExecAsyncRecord(const QByteArray &line)
 
 void GDBMIDebuggerClient::processError(const QByteArray &errorLine)
 {
-    QString s = fromUtf8OrLocal8Bit(errorLine);
+    QString s = fromGdbEscapedOutput(errorLine);
     mConsoleOutput.append(s);
     int idx=s.indexOf(",msg=\"No symbol table is loaded");
     if (idx>0) {
