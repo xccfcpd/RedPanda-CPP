@@ -32,6 +32,7 @@ private slots:
     void test_reanchor_scalesToALargeContent();
     void test_lineIsInContent_rejectsALinePastTheEnd();
     void test_lineIsTheLineOfTheCode_rejectsMergedPrefixAndSuffix();
+    void test_reanchor_followsALongStatementWrappedAfterALineMove();
 };
 
 #endif // TEST_BREAKPOINT_ANCHOR_H

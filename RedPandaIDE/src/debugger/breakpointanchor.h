@@ -384,6 +384,34 @@ inline int findLineHoldingMostOfTheCode(const QStringList& content, const QStrin
     return best;
 }
 
+// Start of a (possibly multi-line) run whose normalized text is exactly "code".
+// A formatter can wrap an old long line into several shorter lines; neither piece
+// then holds half of the old code, so findLineHoldingMostOfTheCode() may refuse
+// both.  Reassembling adjacent lines finds the first piece unambiguously, which
+// is where the breakpoint has to stay while the statement is wrapped (and from
+// where undo puts it back on its old single line).
+inline int findStartOfSplitLine(const QStringList& content, const QString& code)
+{
+    if (code.length()<2)
+        return -1;
+    for (int line=0;line<content.count();line++) {
+        QString joined = contentFingerprint(content,line);
+        if (joined.isEmpty() || !code.startsWith(joined))
+            continue;
+        for (int next=line+1;next<content.count() && joined.length()<code.length();next++) {
+            const QString piece = contentFingerprint(content,next);
+            if (piece.isEmpty())
+                break;
+            joined += piece;
+            if (!code.startsWith(joined))
+                break;
+            if (joined==code && next>line)
+                return line;
+        }
+    }
+    return -1;
+}
+
 // What re-anchoring one breakpoint gives: the line it is on now, the anchor to
 // store from now on, and whether any of the two changed.
 struct ReanchoredBreakpoint {
@@ -426,6 +454,12 @@ inline ReanchoredBreakpoint reanchorBreakpoint(const QStringList& content, int l
             // so no anchor matches it. The line holding most of the code is then the
             // only thing left to recognize it by.
             newLine = findLineHoldingMostOfTheCode(content, lineFingerprintOf(fingerprint));
+            if (newLine<0)
+                // clang-format/astyle wrapped a long statement: consider the cells
+                // together again, so the breakpoint moves to the first wrapped line
+                // as a whole instead of staying on whichever piece inherited the old
+                // line number.
+                newLine = findStartOfSplitLine(content, lineFingerprintOf(fingerprint));
             if (newLine==line) {
                 // The code is inside the line the breakpoint is already on (that line
                 // was merged with the one holding the code): it is where it belongs,

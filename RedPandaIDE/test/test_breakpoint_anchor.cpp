@@ -395,3 +395,43 @@ void TestBreakpointAnchor::test_reanchor_findsAShortLineMergedIntoAnother()
     QCOMPARE(result.fingerprint,anchor);
     QVERIFY(result.changed);
 }
+
+// Real clang-format output for a long statement shifted up by the "} else {"
+// merge above it: the old line is split into two pieces, neither of which holds
+// half of the code. The breakpoint must still move to the first piece instead of
+// staying on the same numeric line (which now holds only the continuation).
+void TestBreakpointAnchor::test_reanchor_followsALongStatementWrappedAfterALineMove()
+{
+    QStringList before({
+        "int main() {",
+        "if (a) {",
+        "x();",
+        "}",
+        "else {",
+        "y();",
+        "}",
+        "int veryLongVariableName = computeSomethingWithAVeryLongName(1, 2, 3, 4, 5, 6);",
+        "return 0;",
+        "}"});
+    QString anchor = contentContextFingerprint(before,7);
+    QStringList formatted({
+        "int main() {",
+        "    if (a) {",
+        "        x();",
+        "    } else {",
+        "        y();",
+        "    }",
+        "    int veryLongVariableName =",
+        "        computeSomethingWithAVeryLongName(1, 2, 3, 4, 5, 6);",
+        "    return 0;",
+        "}"});
+    ReanchoredBreakpoint result = reanchorBreakpoint(formatted,7,anchor);
+    QCOMPARE(result.line,6);
+    QCOMPARE(result.fingerprint,anchor);
+    QVERIFY(result.changed);
+    // Undo formats the statement back to one line at its original position.
+    ReanchoredBreakpoint undone = reanchorBreakpoint(before,result.line,
+                                                     result.fingerprint);
+    QCOMPARE(undone.line,7);
+    QCOMPARE(undone.fingerprint,anchor);
+}
