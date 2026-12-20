@@ -22,9 +22,27 @@ target_qt_plain_cpp(RedPandaIDE
     # parser
     src/parser/cppparser
     src/parser/cpppreprocessor
+    src/parser/pptoken
+    src/parser/ppexpander
     src/parser/cpptokenizer
+    src/parser/cpptokencursor
+    src/parser/cpptypes
+    src/parser/cppdeclarationparser
+    src/parser/cppsyntaxparser
+    src/parser/cppstatementbuilder
+    src/parser/cpptyperesolver
+    src/parser/typeoperationregistry
+    src/parser/cppexpressionevaluator
+    src/parser/cppscopes
     src/parser/parserutils
     src/parser/statementmodel
+    # editor
+    src/editor/cppexpressionextractor
+    # search
+    src/search/filesearchengine
+    src/search/searchresultreplacer
+    # refactor
+    src/refactor/cpprefactor
     # problems
     src/problems/competitivecompenionhandler
     src/problems/freeprojectsetformat
@@ -59,8 +77,7 @@ target_qt_plain_cpp(RedPandaIDE
 target_moc_classes(RedPandaIDE
     src/caretlist
     src/codesnippetsmanager
-    src/cpprefacter
-    src/editor
+    src/editor/editor
     src/editormanager
     src/iconsmanager
     src/main
@@ -89,6 +106,8 @@ target_moc_classes(RedPandaIDE
     # parser
     src/parser/cppparser
     src/parser/statementmodel
+    # refactor
+    src/refactor/cpprefactor
     # problems
     src/problems/competitivecompenionhandler
     # reformatter
@@ -215,6 +234,11 @@ target_link_libraries(RedPandaIDE PRIVATE
 #    $<$<CONFIG:MinSizeRel>:-s -static>
 #)
 
+add_custom_target(test-resources
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/resources"
+        "${CMAKE_CURRENT_BINARY_DIR}/resources")
+
 #####################
 # test-editor       #
 #####################
@@ -236,9 +260,22 @@ target_qt_plain_cpp(test-editor
 
     src/parser/cppparser
     src/parser/cpppreprocessor
+    src/parser/pptoken
+    src/parser/ppexpander
     src/parser/cpptokenizer
+    src/parser/cpptokencursor
+    src/parser/cpptypes
+    src/parser/cppdeclarationparser
+    src/parser/cppsyntaxparser
+    src/parser/cppstatementbuilder
+    src/parser/cpptyperesolver
+    src/parser/typeoperationregistry
+    src/parser/cppexpressionevaluator
+    src/parser/cppscopes
     src/parser/parserutils
     src/parser/statementmodel
+
+    src/editor/cppexpressionextractor
 
     # utils
     src/utils/escape
@@ -261,13 +298,18 @@ target_qt_plain_cpp(test-editor
     src/reformatter/astyleformatter
     )
 
+target_sources(test-editor PRIVATE test/test_editor_manager_stubs.cpp)
+
 target_moc_classes(test-editor
-    src/editor
+    src/editor/editor
+    src/editormanager
     src/caretlist
     src/debugger/debuggermodels
     src/reformatter/basereformatter
     src/reformatter/clangformatreformatter
     src/reformatter/astyleformatter
+    src/settings/codeformattersettings
+    src/settings/environmentsettings
 
     src/widgets/bookmarkmodel
     src/widgets/codecompletionlistview
@@ -279,7 +321,12 @@ target_moc_classes(test-editor
     src/symbolusagemanager
     src/codesnippetsmanager
     #test
+    test/test_cppexpressionextractor
     test/test_editor_base
+    test/test_editor_display
+    test/test_editor_general
+    test/test_editor_auto_save
+    test/test_editor_manager_reparse
     test/test_editor_symbol_completion
     test/test_editor_anchors
     test/test_editor_replace_content
@@ -307,25 +354,354 @@ if (QT_FEATURE_static)
         INCLUDE Qt::QOffscreenIntegrationPlugin)
 endif()
 
-add_custom_command(
-    TARGET test-editor POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "$<TARGET_PROPERTY:test-editor,SOURCE_DIR>/test/resources"
-        "$<TARGET_PROPERTY:test-editor,BINARY_DIR>/resources")
-
 target_compile_definitions(test-editor PRIVATE
     ${GLOBAL_COMPILE_DEFINITIONS}
     APP_NAME=\"test-editor\"
     LIBEXECDIR=\"${CMAKE_INSTALL_LIBEXECDIR}\"
     REDPANDA_CPP_VERSION=\"${REDPANDA_VERSION}\"
     ARCH_X86_64=1
-    ARCH_X86=1)
+    ARCH_X86=1
+
+    # pacman makepkg adds `-ffile-prefix-map=$srcdir=/usr/src/debug/$pkgname`
+    # `QFINDTESTDATA` won't find test data without explicitly setting the paths
+    QT_TESTCASE_SOURCEDIR="${CMAKE_CURRENT_SOURCE_DIR}/test")
 
 add_test(
     NAME test-editor
     COMMAND test-editor)
 
 add_dependencies(all-test-targets test-editor)
+
+#####################
+# test-widgets      #
+#####################
+
+add_executable(test-widgets test/test-widgets-main.cpp)
+
+target_qt_plain_cpp(test-widgets
+    src/settings
+    src/settings/basesettings
+    src/settings/codecompletionsettings
+    src/settings/codeformattersettings
+    src/settings/compilersetsettings
+    src/settings/compilesettings
+    src/settings/debuggersettings
+    src/settings/dirsettings
+    src/settings/editorsettings
+    src/settings/environmentsettings
+    src/settings/executorsettings
+    src/settings/languagesettings
+    src/settings/uisettings
+
+    src/parser/cppparser
+    src/parser/cpppreprocessor
+    src/parser/pptoken
+    src/parser/ppexpander
+    src/parser/cpptokenizer
+    src/parser/cpptokencursor
+    src/parser/cpptypes
+    src/parser/cppdeclarationparser
+    src/parser/cppsyntaxparser
+    src/parser/cppstatementbuilder
+    src/parser/cpptyperesolver
+    src/parser/typeoperationregistry
+    src/parser/cppexpressionevaluator
+    src/parser/cppscopes
+    src/parser/parserutils
+    src/parser/statementmodel
+
+    src/editor/cppexpressionextractor
+
+    src/utils
+    src/utils/escape
+    src/utils/file
+    src/utils/font
+    src/utils/os
+    src/utils/parsearg
+    src/utils/parsemacros
+    src/utils/pe
+    src/utils/ui
+
+    src/compiler/runner
+    src/compiler/executablerunner
+    src/refactor/cpprefactor
+    src/projectoptions
+    src/colorscheme
+    src/syntaxermanager
+    src/iconsmanager
+    src/systemconsts
+    src/compiler/compilerinfo
+    src/reformatter/basereformatter
+    src/todoparser
+    test/test_compilersettings
+    )
+
+target_moc_classes(test-widgets
+    src/editor/editor
+
+    src/settingsdialog/settingswidget
+    src/widgets/bookmarkmodel
+    src/widgets/classbrowser
+    src/widgets/codecompletionlistview
+    src/widgets/codecompletionpopup
+    src/widgets/coloredit
+    src/widgets/customdisablediconengine
+    src/widgets/linenumbertexteditor
+    src/widgets/qpatchedcombobox
+    src/widgets/functiontooltipwidget
+    src/widgets/headercompletionpopup
+
+    src/symbolusagemanager
+    src/codesnippetsmanager
+    test/test_widgets
+    test/test_compilersettings
+    test/test_todoparser
+    )
+target_ui_classes(test-widgets
+    src/settingsdialog/editorcolorschemewidget
+    )
+target_include_directories(test-widgets PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR})
+
+target_link_libraries(test-widgets PRIVATE
+        Qt::Core
+        Qt::Gui
+        Qt::PrintSupport
+        Qt::Svg
+        Qt::Test
+        Qt::Widgets
+        Qt::Xml
+        qsynedit
+        redpanda_qt_utils)
+
+if (QT_FEATURE_static)
+    qt_import_plugins(test-widgets
+        INCLUDE Qt::QOffscreenIntegrationPlugin)
+endif()
+
+target_compile_definitions(test-widgets PRIVATE
+    ${GLOBAL_COMPILE_DEFINITIONS}
+    APP_NAME=\"test-widgets\"
+    LIBEXECDIR=\"${CMAKE_INSTALL_LIBEXECDIR}\"
+    REDPANDA_CPP_VERSION=\"${REDPANDA_VERSION}\"
+    ARCH_X86_64=1
+    ARCH_X86=1)
+
+add_test(
+    NAME test-widgets
+    COMMAND test-widgets)
+
+add_dependencies(all-test-targets test-widgets)
+
+#####################
+# test-problemset   #
+#####################
+
+add_executable(test-problemset test/test-problemset-main.cpp)
+
+target_qt_plain_cpp(test-problemset
+    src/problems/freeprojectsetformat
+    src/problems/ojproblemset
+    src/problems/problemcasevalidator
+    src/widgets/ojproblemsetmodel
+    )
+target_sources(test-problemset PRIVATE
+    test/test_problemset_stubs.cpp
+    src/iconsmanager.h)
+
+target_moc_classes(test-problemset
+    src/problems/ojproblemset
+    src/widgets/ojproblemsetmodel
+    test/test_problemset
+    test/test_problemsetmodel
+    test/test_freeproblemsetformat
+    test/test_problemcasevalidator
+    )
+
+target_include_directories(test-problemset PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR})
+
+target_link_libraries(test-problemset PRIVATE
+    Qt::Core
+    Qt::Gui
+    Qt::Test
+    Qt::Widgets
+    Qt::Xml
+    redpanda_qt_utils)
+
+if (QT_FEATURE_static)
+    qt_import_plugins(test-problemset
+        INCLUDE Qt::QOffscreenIntegrationPlugin)
+endif()
+
+target_compile_definitions(test-problemset PRIVATE
+    ${GLOBAL_COMPILE_DEFINITIONS})
+
+option(REDPANDA_BUILD_PROBLEMSET_PROFILE_TESTS "Compile problem set profiling tests" OFF)
+if (REDPANDA_BUILD_PROBLEMSET_PROFILE_TESTS)
+    target_compile_definitions(test-problemset PRIVATE REDPANDA_PROBLEMSET_PROFILE_TESTS)
+endif()
+
+add_test(
+    NAME test-problemset
+    COMMAND test-problemset)
+add_dependencies(all-test-targets test-problemset)
+
+#####################
+# test-file-search  #
+#####################
+
+add_executable(test-file-search test/test-file-search-main.cpp)
+
+target_qt_plain_cpp(test-file-search
+    src/search/filesearchengine
+    src/search/searchresultreplacer
+    src/widgets/searchresultview
+    test/test_filesearchengine
+    test/test_searchresultmodel
+    test/test_searchresultreplacer)
+
+target_moc_classes(test-file-search
+    src/widgets/searchresultview
+    test/test_filesearchengine
+    test/test_searchresultmodel
+    test/test_searchresultreplacer)
+
+target_include_directories(test-file-search PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR})
+
+target_link_libraries(test-file-search PRIVATE
+    Qt::Core
+    Qt::Gui
+    Qt::Widgets
+    Qt::Test
+    qsynedit
+    redpanda_qt_utils)
+
+if (QT_FEATURE_static)
+    qt_import_plugins(test-file-search
+        INCLUDE Qt::QOffscreenIntegrationPlugin)
+endif()
+
+add_test(
+    NAME test-file-search
+    COMMAND test-file-search)
+set_tests_properties(test-file-search PROPERTIES
+    ENVIRONMENT "${test_environment}")
+add_dependencies(all-test-targets test-file-search)
+
+#####################
+# test-refactor     #
+#####################
+
+add_executable(test-refactor test/test-refactor-main.cpp)
+
+target_qt_plain_cpp(test-refactor
+    src/settings
+    src/settings/basesettings
+    src/settings/codecompletionsettings
+    src/settings/codeformattersettings
+    src/settings/compilersetsettings
+    src/settings/compilesettings
+    src/settings/debuggersettings
+    src/settings/dirsettings
+    src/settings/editorsettings
+    src/settings/environmentsettings
+    src/settings/executorsettings
+    src/settings/languagesettings
+    src/settings/uisettings
+    src/parser/cppparser
+    src/parser/cpppreprocessor
+    src/parser/pptoken
+    src/parser/ppexpander
+    src/parser/cpptokenizer
+    src/parser/cpptokencursor
+    src/parser/cpptypes
+    src/parser/cppdeclarationparser
+    src/parser/cppsyntaxparser
+    src/parser/cppstatementbuilder
+    src/parser/cpptyperesolver
+    src/parser/typeoperationregistry
+    src/parser/cppexpressionevaluator
+    src/parser/cppscopes
+    src/parser/parserutils
+    src/parser/statementmodel
+    src/editor/cppexpressionextractor
+    src/refactor/cpprefactor
+    src/utils
+    src/utils/escape
+    src/utils/file
+    src/utils/font
+    src/utils/os
+    src/utils/parsearg
+    src/utils/parsemacros
+    src/utils/pe
+    src/utils/ui
+    src/compiler/runner
+    src/compiler/executablerunner
+    src/projectoptions
+    src/colorscheme
+    src/customfileiconprovider
+    src/syntaxermanager
+    src/iconsmanager
+    src/systemconsts
+    src/compiler/compilerinfo
+    src/reformatter/basereformatter
+    test/test_cpprefactor
+    test/test_refactor_stubs)
+
+target_moc_classes(test-refactor
+    src/editor/editor
+    src/project
+    src/projecttemplate
+    src/settingsdialog/settingswidget
+    src/widgets/bookmarkmodel
+    src/widgets/classbrowser
+    src/widgets/codecompletionlistview
+    src/widgets/codecompletionpopup
+    src/widgets/coloredit
+    src/widgets/customdisablediconengine
+    src/widgets/qpatchedcombobox
+    src/widgets/functiontooltipwidget
+    src/widgets/headercompletionpopup
+    src/widgets/searchresultview
+    src/symbolusagemanager
+    src/codesnippetsmanager
+    test/test_cpprefactor)
+
+target_include_directories(test-refactor PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR})
+
+target_link_libraries(test-refactor PRIVATE
+    Qt::Core
+    Qt::Gui
+    Qt::PrintSupport
+    Qt::Svg
+    Qt::Test
+    Qt::Widgets
+    Qt::Xml
+    qsynedit
+    redpanda_qt_utils)
+
+if (QT_FEATURE_static)
+    qt_import_plugins(test-refactor
+        INCLUDE Qt::QOffscreenIntegrationPlugin)
+endif()
+
+target_compile_definitions(test-refactor PRIVATE
+    ${GLOBAL_COMPILE_DEFINITIONS}
+    APP_NAME=\"test-refactor\"
+    LIBEXECDIR=\"${CMAKE_INSTALL_LIBEXECDIR}\"
+    REDPANDA_CPP_VERSION=\"${REDPANDA_VERSION}\"
+    ARCH_X86_64=1
+    ARCH_X86=1)
+
+add_test(
+    NAME test-refactor
+    COMMAND test-refactor)
+set_tests_properties(test-refactor PROPERTIES
+    ENVIRONMENT "${test_environment}")
+add_dependencies(all-test-targets test-refactor)
 
 #####################
 # test-cppparser    #
@@ -336,16 +712,40 @@ add_executable(test-cppparser test/test-cppparser-main.cpp)
 target_qt_plain_cpp(test-cppparser
     src/parser/cppparser
     src/parser/cpppreprocessor
+    src/parser/pptoken
+    src/parser/ppexpander
     src/parser/cpptokenizer
+    src/parser/cpptokencursor
+    src/parser/cpptypes
+    src/parser/cppdeclarationparser
+    src/parser/cppsyntaxparser
+    src/parser/cppstatementbuilder
+    src/parser/cpptyperesolver
+    src/parser/typeoperationregistry
+    src/parser/cppexpressionevaluator
+    src/parser/cppscopes
     src/parser/parserutils
     src/parser/statementmodel
+    test/test_cppparsercomponenttestcase
+    test/test_cppparsertestcase
     )
 
 target_moc_classes(test-cppparser
-    #test
     test/test_cppparser
+    test/test_cppparserinvalidation
+    test/test_cppparsertyntax
+    test/test_cppparserstandardlibrary
+    test/test_cppparserpublicapibaseline
     test/test_cpppreprocessor
+    test/test_cpppreprocessor_include
     test/test_cpptokenizer
+    test/test_cppdeclarationparser
+    test/test_cppstatementbuilder
+    test/test_cpptyperesolver
+    test/test_cppexpressionevaluator
+    test/test_typeoperationregistry
+    test/test_pptoken
+    test/test_ppexpander
 )
 target_include_directories(test-cppparser PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR})
@@ -361,25 +761,73 @@ if (QT_FEATURE_static)
         INCLUDE Qt::QOffscreenIntegrationPlugin)
 endif()
 
-add_custom_command(
-    TARGET test-cppparser POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "$<TARGET_PROPERTY:test-editor,SOURCE_DIR>/test/resources"
-        "$<TARGET_PROPERTY:test-editor,BINARY_DIR>/resources")
-
 target_compile_definitions(test-cppparser PRIVATE
     ${GLOBAL_COMPILE_DEFINITIONS}
     APP_NAME=\"test-cppparser\"
     LIBEXECDIR=\"${CMAKE_INSTALL_LIBEXECDIR}\"
     REDPANDA_CPP_VERSION=\"${REDPANDA_VERSION}\"
+    REDPANDA_PARSER_TEST
     ARCH_X86_64=1
     ARCH_X86=1)
+
+option(REDPANDA_PARSER_DECLARATION_PROFILE
+    "Enable declaration parser self-time profiling" OFF)
+if(REDPANDA_PARSER_DECLARATION_PROFILE)
+    add_compile_definitions(REDPANDA_PARSER_DECLARATION_PROFILE)
+endif()
+
+option(REDPANDA_PARSER_STDLIB_TEST
+    "Enable standard library parser acceptance tests" OFF)
+set(REDPANDA_PARSER_STDLIB_MINGW_ROOT "" CACHE PATH
+    "MinGW root used by the standard library parser acceptance tests")
+if(REDPANDA_PARSER_STDLIB_TEST)
+    if(NOT EXISTS "${REDPANDA_PARSER_STDLIB_MINGW_ROOT}/bin/g++.exe")
+        message(FATAL_ERROR
+            "REDPANDA_PARSER_STDLIB_MINGW_ROOT must point to a MinGW installation")
+    endif()
+    target_compile_definitions(test-cppparser PRIVATE
+        REDPANDA_PARSER_STDLIB_TEST
+        REDPANDA_PARSER_STDLIB_MINGW_ROOT="${REDPANDA_PARSER_STDLIB_MINGW_ROOT}"
+        REDPANDA_PARSER_STDLIB_RESOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/resources/stdlib")
+    target_compile_definitions(test-widgets PRIVATE
+        REDPANDA_PARSER_STDLIB_TEST
+        REDPANDA_PARSER_STDLIB_MINGW_ROOT="${REDPANDA_PARSER_STDLIB_MINGW_ROOT}"
+        REDPANDA_PARSER_STDLIB_RESOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/resources/stdlib")
+    target_compile_definitions(test-editor PRIVATE
+        REDPANDA_PARSER_STDLIB_TEST
+        REDPANDA_PARSER_STDLIB_MINGW_ROOT="${REDPANDA_PARSER_STDLIB_MINGW_ROOT}"
+        REDPANDA_PARSER_STDLIB_RESOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/resources/stdlib")
+endif()
+
+option(REDPANDA_PARSER_PUBLIC_API_BASELINE_TEST
+    "Enable independent C/C++ public API baseline and eval profile" OFF)
+if(REDPANDA_PARSER_PUBLIC_API_BASELINE_TEST)
+    if(NOT EXISTS "${REDPANDA_PARSER_STDLIB_MINGW_ROOT}/bin/g++.exe")
+        message(FATAL_ERROR
+            "REDPANDA_PARSER_STDLIB_MINGW_ROOT must point to a MinGW installation")
+    endif()
+    target_compile_definitions(test-cppparser PRIVATE
+        REDPANDA_PARSER_PUBLIC_API_BASELINE_TEST
+        REDPANDA_PARSER_STDLIB_MINGW_ROOT="${REDPANDA_PARSER_STDLIB_MINGW_ROOT}"
+        REDPANDA_PARSER_STDLIB_RESOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/resources/stdlib")
+endif()
 
 add_test(
     NAME test-cppparser
     COMMAND test-cppparser)
 
+set_tests_properties(
+    test-editor
+    test-widgets
+    test-problemset
+    test-cppparser
+    PROPERTIES
+        ENVIRONMENT "${test_environment}")
+
 add_dependencies(all-test-targets test-cppparser)
+add_dependencies(test-editor test-resources)
+add_dependencies(test-widgets test-resources)
+add_dependencies(test-cppparser test-resources)
 
 #####################
 # Platform-specific #
@@ -396,6 +844,8 @@ if(WIN32)
         psapi
         shlwapi
         user32)
+    target_link_libraries(test-widgets PRIVATE dbghelp)
+    target_link_libraries(test-refactor PRIVATE dbghelp)
 endif()
 
 if(MACOS)
@@ -457,6 +907,8 @@ set (MAIN_PROGRAM_PATH_DEFS
 
 target_compile_definitions(RedPandaIDE PRIVATE ${MAIN_PROGRAM_PATH_DEFS})
 target_compile_definitions(test-editor PRIVATE ${MAIN_PROGRAM_PATH_DEFS})
+target_compile_definitions(test-widgets PRIVATE ${MAIN_PROGRAM_PATH_DEFS})
+target_compile_definitions(test-refactor PRIVATE ${MAIN_PROGRAM_PATH_DEFS})
 
 ###################
 # Feature options #
@@ -523,6 +975,7 @@ target_sources(RedPandaIDE PRIVATE
 
 target_embed_translations(RedPandaIDE
     TS_FILES
+        translations/RedPandaIDE_it_IT.ts
         translations/RedPandaIDE_pt_BR.ts
         translations/RedPandaIDE_ru_RU.ts
         translations/RedPandaIDE_zh_CN.ts
@@ -530,6 +983,7 @@ target_embed_translations(RedPandaIDE
 
 if(QT_FEATURE_static)
     set(qtbase_translation_filenames
+        qtbase_it.qm
         qtbase_pt_BR.qm
         qtbase_ru_RU.qm
         qtbase_zh_CN.qm

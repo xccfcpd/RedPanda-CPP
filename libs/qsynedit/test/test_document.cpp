@@ -1,9 +1,47 @@
 #include <QTest>
 #include <QCoreApplication>
+#include <QSignalSpy>
+#include <climits>
 #include "test_document.h"
 #include "qsynedit/document.h"
+#include "qsynedit/glyphcalculator.h"
+#include "qsynedit/syntaxer/cpp.h"
+#include "qsynedit/syntaxer/gas.h"
+#include "qsynedit/syntaxer/textfile.h"
 
 namespace QSynedit {
+
+namespace {
+
+QByteArray utf16LeBytes(const QString& text)
+{
+    QByteArray data;
+    for (QChar ch : text) {
+        data.append(char(ch.unicode() & 0xFF));
+        data.append(char(ch.unicode() >> 8));
+    }
+    return data;
+}
+
+QByteArray utf32LeBytes(const QString& text)
+{
+    QByteArray data;
+    for (char32_t ch : text.toUcs4()) {
+        data.append(char(ch & 0xFF));
+        data.append(char((ch >> 8) & 0xFF));
+        data.append(char((ch >> 16) & 0xFF));
+        data.append(char((ch >> 24) & 0xFF));
+    }
+    return data;
+}
+
+bool gbkCodecAvailable()
+{
+    TextEncoder encoder("GBK");
+    return encoder.isValid();
+}
+
+}
 
 TestDocument::TestDocument()
 {
@@ -16,7 +54,7 @@ TestDocument::~TestDocument()
 
 void TestDocument::init()
 {
-    mDoc=std::make_shared<Document>(QFont{"monospace"});
+    mDoc=std::make_shared<Document>();
 }
 
 void TestDocument::cleanup()
@@ -34,6 +72,38 @@ void TestDocument::initTestCase()
         QFileInfo file("resources/emoji.txt");
         QVERIFY(file.exists());
     }
+    QVERIFY(mTempDir.isValid());
+    writeFixture("utf8_bom.txt",
+                 QByteArray("\xEF\xBB\xBF") + QString("中文第一行\nsecond line\n").toUtf8());
+    writeFixture("utf16_bom.txt",
+                 QByteArray("\xFF\xFE") + utf16LeBytes("中文第一行\r\nsecond line\r\n"));
+    writeFixture("utf32_bom.txt",
+                 QByteArray("\xFF\xFE\x00\x00",4) + utf32LeBytes("abc\ndef\n"));
+    writeFixture("newline_unix.txt", "abc\ndef\n");
+    writeFixture("no_trailing_newline.txt", "abc\ndef");
+    writeFixture("mixed_newlines.txt", "a\r\nb\nc\r\n");
+    writeFixture("binary.bin", QByteArray("abc\0def\n", 8));
+    writeFixture("utf8_plain.txt", QString("中文测试\n第二行\n").toUtf8());
+    if (gbkCodecAvailable()) {
+        TextEncoder encoder("GBK");
+        writeFixture("gbk.txt", encoder.encodeUnchecked("中文测试\r\n第二行\r\n"));
+    }
+}
+
+QString TestDocument::writeFixture(const QString& name, const QByteArray& data)
+{
+    QString path = fixturePath(name);
+    QFile file(path);
+    if (!file.open(QFile::WriteOnly | QFile::Truncate))
+        return QString();
+    if (file.write(data) != data.size())
+        return QString();
+    return path;
+}
+
+QString TestDocument::fixturePath(const QString& name) const
+{
+    return mTempDir.filePath(name);
 }
 
 void TestDocument::cleanupTestCase()
@@ -98,6 +168,290 @@ void TestDocument::test_load_from_empty_file()
     QCOMPARE(mDoc->content(), QStringList({""}));
 
     QVERIFY(mDoc->empty());
+}
+
+void TestDocument::test_load_utf8_bom()
+{
+    QByteArray encoding;
+
+    mDoc->loadFromFile(fixturePath("utf8_bom.txt"),ENCODING_AUTO_DETECT,encoding);
+    QCOMPARE(encoding, ENCODING_UTF8_BOM);
+    QCOMPARE(mDoc->content(), QStringList({"中文第一行","second line"}));
+}
+
+void TestDocument::test_load_utf16_bom()
+{
+    QByteArray encoding;
+
+    mDoc->loadFromFile(fixturePath("utf16_bom.txt"),ENCODING_AUTO_DETECT,encoding);
+    QCOMPARE(encoding, ENCODING_UTF16_BOM);
+    QCOMPARE(mDoc->content(), QStringList({"中文第一行","second line"}));
+}
+
+void TestDocument::test_load_utf32_bom()
+{
+    QByteArray encoding;
+
+    mDoc->loadFromFile(fixturePath("utf32_bom.txt"),ENCODING_AUTO_DETECT,encoding);
+    QCOMPARE(encoding, ENCODING_UTF32_BOM);
+    QCOMPARE(mDoc->content(), QStringList({"abc","def"}));
+}
+
+void TestDocument::test_load_newline_unix()
+{
+    QByteArray encoding;
+
+    mDoc->loadFromFile(fixturePath("newline_unix.txt"),ENCODING_AUTO_DETECT,encoding);
+    QCOMPARE(mDoc->getNewlineType(), NewlineType::Unix);
+    QCOMPARE(mDoc->content(), QStringList({"abc","def"}));
+}
+
+void TestDocument::test_load_no_trailing_newline()
+{
+    QByteArray encoding;
+
+    mDoc->loadFromFile(fixturePath("no_trailing_newline.txt"),ENCODING_AUTO_DETECT,encoding);
+    QCOMPARE(mDoc->content(), QStringList({"abc","def"}));
+}
+
+void TestDocument::test_load_mixed_newlines()
+{
+    QByteArray encoding;
+
+    mDoc->loadFromFile(fixturePath("mixed_newlines.txt"),ENCODING_AUTO_DETECT,encoding);
+    QCOMPARE(mDoc->getNewlineType(), NewlineType::Windows);
+    QCOMPARE(mDoc->content(), QStringList({"a","b","c"}));
+}
+
+void TestDocument::test_load_nonexistent_file()
+{
+    QByteArray encoding;
+
+    QVERIFY_EXCEPTION_THROWN(
+                mDoc->loadFromFile(fixturePath("no_such_file.txt"),ENCODING_AUTO_DETECT,encoding),
+                FileError);
+}
+
+void TestDocument::test_load_binary_file()
+{
+    QByteArray encoding;
+
+    QVERIFY_EXCEPTION_THROWN(
+                mDoc->loadFromFile(fixturePath("binary.bin"),ENCODING_AUTO_DETECT,encoding),
+                BinaryFileError);
+}
+
+void TestDocument::test_load_with_utf8_encoding()
+{
+    QByteArray encoding;
+
+    mDoc->loadFromFile(fixturePath("utf8_plain.txt"),ENCODING_UTF8,encoding);
+    QCOMPARE(encoding, ENCODING_UTF8);
+    QCOMPARE(mDoc->content(), QStringList({"中文测试","第二行"}));
+}
+
+void TestDocument::test_load_with_gbk_encoding()
+{
+    if (!gbkCodecAvailable())
+        QSKIP("GBK codec not available in this Qt build");
+    QByteArray encoding;
+
+    mDoc->loadFromFile(fixturePath("gbk.txt"),"GBK",encoding);
+    QCOMPARE(encoding, "GBK");
+    QCOMPARE(mDoc->content(), QStringList({"中文测试","第二行"}));
+}
+
+void TestDocument::test_save_utf8_roundtrip()
+{
+    mDoc->setContents({"中文第一行","second line"});
+    mDoc->setNewlineType(NewlineType::Unix);
+    QString path = fixturePath("save_utf8.txt");
+    QByteArray encoding;
+    {
+        QFile file(path);
+        mDoc->saveToFile(file,ENCODING_UTF8,encoding);
+    }
+    QCOMPARE(encoding, ENCODING_UTF8);
+    {
+        QFile file(path);
+        QVERIFY(file.open(QFile::ReadOnly));
+        QCOMPARE(file.readAll(), QString("中文第一行\nsecond line\n").toUtf8());
+    }
+    QByteArray loadEncoding;
+    mDoc->loadFromFile(path,ENCODING_AUTO_DETECT,loadEncoding);
+    QCOMPARE(loadEncoding, ENCODING_UTF8);
+    QCOMPARE(mDoc->content(), QStringList({"中文第一行","second line"}));
+}
+
+void TestDocument::test_save_utf8_bom()
+{
+    mDoc->setContents({"中文第一行","second line"});
+    mDoc->setNewlineType(NewlineType::Unix);
+    QString path = fixturePath("save_utf8_bom.txt");
+    QByteArray encoding;
+    {
+        QFile file(path);
+        mDoc->saveToFile(file,ENCODING_UTF8_BOM,encoding);
+    }
+    {
+        QFile file(path);
+        QVERIFY(file.open(QFile::ReadOnly));
+        QVERIFY(file.readAll().startsWith("\xEF\xBB\xBF"));
+    }
+    QByteArray loadEncoding;
+    mDoc->loadFromFile(path,ENCODING_AUTO_DETECT,loadEncoding);
+    QCOMPARE(loadEncoding, ENCODING_UTF8_BOM);
+    QCOMPARE(mDoc->content(), QStringList({"中文第一行","second line"}));
+}
+
+void TestDocument::test_save_utf16_bom()
+{
+    mDoc->setContents({"中文第一行","second line"});
+    mDoc->setNewlineType(NewlineType::Unix);
+    QString path = fixturePath("save_utf16_bom.txt");
+    QByteArray encoding;
+    {
+        QFile file(path);
+        mDoc->saveToFile(file,ENCODING_UTF16_BOM,encoding);
+    }
+    {
+        QFile file(path);
+        QVERIFY(file.open(QFile::ReadOnly));
+        QCOMPARE(file.readAll(),
+                 QByteArray("\xFF\xFE",2) + utf16LeBytes("中文第一行\nsecond line\n"));
+    }
+    QByteArray loadEncoding;
+    mDoc->loadFromFile(path,ENCODING_AUTO_DETECT,loadEncoding);
+    QCOMPARE(loadEncoding, ENCODING_UTF16_BOM);
+    QCOMPARE(mDoc->content(), QStringList({"中文第一行","second line"}));
+}
+
+void TestDocument::test_save_utf16_no_bom()
+{
+    mDoc->setContents({"中文第一行","second line"});
+    mDoc->setNewlineType(NewlineType::Unix);
+    QString path = fixturePath("save_utf16.txt");
+    QByteArray encoding;
+    {
+        QFile file(path);
+        mDoc->saveToFile(file,ENCODING_UTF16,encoding);
+    }
+    {
+        QFile file(path);
+        QVERIFY(file.open(QFile::ReadOnly));
+        QCOMPARE(file.readAll(), utf16LeBytes("中文第一行\nsecond line\n"));
+    }
+    QByteArray loadEncoding;
+    mDoc->loadFromFile(path,ENCODING_UTF16,loadEncoding);
+    QCOMPARE(mDoc->content(), QStringList({"中文第一行","second line"}));
+}
+
+void TestDocument::test_save_utf32_bom()
+{
+    mDoc->setContents({"abc","def"});
+    mDoc->setNewlineType(NewlineType::Unix);
+    QString path = fixturePath("save_utf32_bom.txt");
+    QByteArray encoding;
+    {
+        QFile file(path);
+        mDoc->saveToFile(file,ENCODING_UTF32_BOM,encoding);
+    }
+    {
+        QFile file(path);
+        QVERIFY(file.open(QFile::ReadOnly));
+        QCOMPARE(file.readAll(),
+                 QByteArray("\xFF\xFE\x00\x00",4) + utf32LeBytes("abc\ndef\n"));
+    }
+    QByteArray loadEncoding;
+    mDoc->loadFromFile(path,ENCODING_AUTO_DETECT,loadEncoding);
+    QCOMPARE(loadEncoding, ENCODING_UTF32_BOM);
+    QCOMPARE(mDoc->content(), QStringList({"abc","def"}));
+}
+
+void TestDocument::test_save_utf32_no_bom()
+{
+    mDoc->setContents({"abc","def"});
+    mDoc->setNewlineType(NewlineType::Unix);
+    QString path = fixturePath("save_utf32.txt");
+    QByteArray encoding;
+    {
+        QFile file(path);
+        mDoc->saveToFile(file,ENCODING_UTF32,encoding);
+    }
+    {
+        QFile file(path);
+        QVERIFY(file.open(QFile::ReadOnly));
+        QCOMPARE(file.readAll(), utf32LeBytes("abc\ndef\n"));
+    }
+    QByteArray loadEncoding;
+    mDoc->loadFromFile(path,ENCODING_UTF32,loadEncoding);
+    QCOMPARE(mDoc->content(), QStringList({"abc","def"}));
+}
+
+void TestDocument::test_save_gbk()
+{
+    if (!gbkCodecAvailable())
+        QSKIP("GBK codec not available in this Qt build");
+    mDoc->setContents({"中文测试","第二行"});
+    mDoc->setNewlineType(NewlineType::Unix);
+    QString path = fixturePath("save_gbk.txt");
+    QByteArray encoding;
+    {
+        QFile file(path);
+        mDoc->saveToFile(file,"GBK",encoding);
+    }
+    {
+        TextEncoder encoder("GBK");
+        QFile file(path);
+        QVERIFY(file.open(QFile::ReadOnly));
+        QCOMPARE(file.readAll(), encoder.encodeUnchecked("中文测试\n第二行\n"));
+    }
+    QByteArray loadEncoding;
+    mDoc->loadFromFile(path,"GBK",loadEncoding);
+    QCOMPARE(mDoc->content(), QStringList({"中文测试","第二行"}));
+}
+
+void TestDocument::test_save_all_ascii_reports_ascii()
+{
+    mDoc->setContents({"abc","def"});
+    mDoc->setNewlineType(NewlineType::Unix);
+    QString path = fixturePath("save_ascii.txt");
+    QByteArray encoding;
+    {
+        QFile file(path);
+        mDoc->saveToFile(file,ENCODING_UTF8,encoding);
+    }
+    QCOMPARE(encoding, ENCODING_ASCII);
+}
+
+void TestDocument::test_save_newline_windows()
+{
+    mDoc->setContents({"abc","def"});
+    mDoc->setNewlineType(NewlineType::Windows);
+    QString path = fixturePath("save_crlf.txt");
+    QByteArray encoding;
+    {
+        QFile file(path);
+        mDoc->saveToFile(file,ENCODING_UTF8,encoding);
+    }
+    QFile file(path);
+    QVERIFY(file.open(QFile::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("abc\r\ndef\r\n"));
+}
+
+void TestDocument::test_save_newline_unix()
+{
+    mDoc->setContents({"abc","def"});
+    mDoc->setNewlineType(NewlineType::Unix);
+    QString path = fixturePath("save_lf.txt");
+    QByteArray encoding;
+    {
+        QFile file(path);
+        mDoc->saveToFile(file,ENCODING_UTF8,encoding);
+    }
+    QFile file(path);
+    QVERIFY(file.open(QFile::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("abc\ndef\n"));
 }
 
 void TestDocument::test_emoji_glyphs()
@@ -223,9 +577,9 @@ void TestDocument::test_add_lines()
 
 void TestDocument::test_search_segment_index()
 {
-    QString line = "#include <iostream>";
+    QString lineText = "#include <iostream>";
     QList<int> glyphStartCharList({0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18});
-    QCOMPARE(searchForSegmentIdx(glyphStartCharList,line.length(),0),0);
+    QCOMPARE(searchForSegmentIdx(glyphStartCharList,lineText.length(),0),0);
 
 }
 
@@ -234,7 +588,7 @@ void TestDocument::test_insert_line()
     mDoc->setContents({"int x1;","int y1;"});
 
     initSignalTest();
-    mDoc->insertLine(0,"int p;");
+    mDoc->insertLine(0,"int p;", true);
 
     QCOMPARE(mDoc->count(),3);
     QCOMPARE(mDoc->content(),
@@ -251,7 +605,7 @@ void TestDocument::test_insert_line1()
     mDoc->setContents({"int x1;","int y1;"});
 
     initSignalTest();
-    mDoc->insertLine(1,"int p;");
+    mDoc->insertLine(1,"int p;", true);
 
     QCOMPARE(mDoc->count(),3);
     QCOMPARE(mDoc->content(),
@@ -268,7 +622,7 @@ void TestDocument::test_insert_line2()
     mDoc->setContents({"int x1;","int y1;"});
 
     initSignalTest();
-    mDoc->insertLine(2,"int p;");
+    mDoc->insertLine(2,"int p;", true);
 
     QCOMPARE(mDoc->count(),3);
     QCOMPARE(mDoc->getLine(0),"int x1;");
@@ -284,7 +638,7 @@ void TestDocument::test_insert_lines()
     mDoc->setContents({"int x1;","int y1;"});
 
     initSignalTest();
-    mDoc->insertLines(0,2);
+    mDoc->insertLines(0,2, true);
 
     QCOMPARE(mDoc->count(),4);
     QCOMPARE(mDoc->getLine(0),"");
@@ -301,7 +655,7 @@ void TestDocument::test_insert_lines1()
     mDoc->setContents({"int x1;","int y1;"});
 
     initSignalTest();
-    mDoc->insertLines(1,2);
+    mDoc->insertLines(1,2, true);
 
     QCOMPARE(mDoc->count(),4);
     QCOMPARE(mDoc->getLine(0),"int x1;");
@@ -318,7 +672,7 @@ void TestDocument::test_insert_lines2()
     mDoc->setContents({"int x1;","int y1;"});
 
     initSignalTest();
-    mDoc->insertLines(2,2);
+    mDoc->insertLines(2,2, true);
 
     QCOMPARE(mDoc->count(),4);
     QCOMPARE(mDoc->getLine(0),"int x1;");
@@ -335,7 +689,7 @@ void TestDocument::test_delete_line()
     mDoc->setContents({"int x1;","int y1;","int z1;"});
 
     initSignalTest();
-    mDoc->deleteLine(0);
+    mDoc->deleteLine(0, true);
 
     QCOMPARE(mDoc->count(),2);
     QCOMPARE(mDoc->getLine(0),"int y1;");
@@ -350,7 +704,7 @@ void TestDocument::test_delete_line1()
     mDoc->setContents({"int x1;","int y1;","int z1;"});
 
     initSignalTest();
-    mDoc->deleteLine(1);
+    mDoc->deleteLine(1, true);
 
     QCOMPARE(mDoc->count(),2);
     QCOMPARE(mDoc->getLine(0),"int x1;");
@@ -365,7 +719,7 @@ void TestDocument::test_delete_line2()
     mDoc->setContents({"int x1;","int y1;","int z1;"});
 
     initSignalTest();
-    mDoc->deleteLine(2);
+    mDoc->deleteLine(2, true);
 
     QCOMPARE(mDoc->count(),2);
     QCOMPARE(mDoc->getLine(0),"int x1;");
@@ -380,7 +734,7 @@ void TestDocument::test_delete_lines()
     mDoc->setContents({"int x1;","int y1;","int z1;"});
 
     initSignalTest();
-    mDoc->deleteLines(0,2);
+    mDoc->deleteLines(0,2, true);
 
     QCOMPARE(mDoc->count(),1);
     QCOMPARE(mDoc->getLine(0),"int z1;");
@@ -394,7 +748,7 @@ void TestDocument::test_delete_lines1()
     mDoc->setContents({"int x1;","int y1;","int z1;"});
 
     initSignalTest();
-    mDoc->deleteLines(1,2);
+    mDoc->deleteLines(1,2, true);
 
     QCOMPARE(mDoc->count(),1);
     QCOMPARE(mDoc->getLine(0),"int x1;");
@@ -408,7 +762,7 @@ void TestDocument::test_delete_all()
     mDoc->setContents({"int x1;","int y1;","int z1;"});
 
     initSignalTest();
-    mDoc->deleteLines(0,3);
+    mDoc->deleteLines(0,3, true);
 
     QCOMPARE(mDoc->count(),1);
     QCOMPARE(mDoc->getLine(0),"");
@@ -424,7 +778,7 @@ void TestDocument::test_put_line()
     mDoc->setContents({"int x1;","int y1;","int z1;"});
 
     initSignalTest();
-    mDoc->putLine(0,"test");
+    mDoc->putLine(0,"test", true);
 
     QCOMPARE(mDoc->count(),3);
     QCOMPARE(mDoc->getLine(0),"test");
@@ -440,7 +794,7 @@ void TestDocument::test_put_line1()
     mDoc->setContents({"int x1;","int y1;","int z1;"});
 
     initSignalTest();
-    mDoc->putLine(2,"test");
+    mDoc->putLine(2,"test", true);
 
     QCOMPARE(mDoc->count(),3);
     QCOMPARE(mDoc->getLine(0),"int x1;");
@@ -455,7 +809,7 @@ void TestDocument::test_move_line_to1()
     mDoc->setContents({"int a;","int b;","int c;","int d;","int e;"});
 
     initSignalTest();
-    mDoc->moveLine(2,4);
+    mDoc->moveLine(2,4, true);
 
     QCOMPARE(mDoc->count(),5);
     QCOMPARE(mDoc->content(),
@@ -473,7 +827,7 @@ void TestDocument::test_move_line_to2()
     mDoc->setContents({"int a;","int b;","int c;","int d;","int e;"});
 
     initSignalTest();
-    mDoc->moveLine(4,2);
+    mDoc->moveLine(4,2, true);
 
     QCOMPARE(mDoc->count(),5);
     QCOMPARE(mDoc->content(),
@@ -503,9 +857,246 @@ void TestDocument::test_clear()
     QCOMPARE(mChangedCount, 1);
 }
 
+void TestDocument::test_content_changed()
+{
+    QList<DocumentChangeSet> batches;
+    connect(mDoc.get(), &Document::contentChanged, this,
+            [&batches](const DocumentChangeSet &changes, bool, int, bool){
+        batches.append(changes);
+    });
+    auto checkEntry = [](const DocumentChange &change, DocumentChangeKind kind,
+                         int line, int count) {
+        return change.kind == kind && change.line == line && change.count == count;
+    };
+
+    // setText on a fresh doc: delete the initial empty line + insert all,
+    // one batch, inserts coalesced
+    mDoc->setText("a\nb\nc");
+    QCOMPARE(batches.count(), 1);
+    QCOMPARE(batches[0].count(), 2);
+    QVERIFY(checkEntry(batches[0][0], DocumentChangeKind::Delete, 0, 1));
+    QVERIFY(checkEntry(batches[0][1], DocumentChangeKind::Insert, 0, 3));
+
+    // setText again: delete all + insert all, still one batch
+    batches.clear();
+    mDoc->setText("x\ny");
+    QCOMPARE(batches.count(), 1);
+    QCOMPARE(batches[0].count(), 2);
+    QVERIFY(checkEntry(batches[0][0], DocumentChangeKind::Delete, 0, 3));
+    QVERIFY(checkEntry(batches[0][1], DocumentChangeKind::Insert, 0, 2));
+
+    // clear: delete all lines but the last, then set the last one empty
+    mDoc->setContents({"a","b","c"});
+    batches.clear();
+    mDoc->clear();
+    QCOMPARE(batches.count(), 1);
+    QCOMPARE(batches[0].count(), 2);
+    QVERIFY(checkEntry(batches[0][0], DocumentChangeKind::Delete, 0, 2));
+    QVERIFY(checkEntry(batches[0][1], DocumentChangeKind::SetLine, 0, 1));
+
+    // clear on an already-empty doc: no changes, no signal
+    batches.clear();
+    mDoc->clear();
+    QCOMPARE(batches.count(), 0);
+
+    // putLine with unchanged text: not recorded
+    batches.clear();
+    mDoc->putLine(0, "", true);
+    QCOMPARE(batches.count(), 0);
+
+    // putLine with changed text: SetLine
+    batches.clear();
+    mDoc->putLine(0, "hello", true);
+    QCOMPARE(batches.count(), 1);
+    QVERIFY(checkEntry(batches[0][0], DocumentChangeKind::SetLine, 0, 1));
+
+    // same-index consecutive deletes coalesce within one batch
+    mDoc->setText("a\nb\nc\nd");
+    batches.clear();
+    mDoc->beginUpdate();
+    mDoc->deleteLine(1, true);
+    mDoc->deleteLine(1, true);
+    mDoc->endUpdate();
+    QCOMPARE(batches.count(), 1);
+    QCOMPARE(batches[0].count(), 1);
+    QVERIFY(checkEntry(batches[0][0], DocumentChangeKind::Delete, 1, 2));
+
+    // no cross-kind merging: insert then delete stay separate entries
+    batches.clear();
+    mDoc->beginUpdate();
+    mDoc->insertLine(0, "new", true);
+    mDoc->deleteLine(0, true);
+    mDoc->endUpdate();
+    QCOMPARE(batches.count(), 1);
+    QCOMPARE(batches[0].count(), 2);
+    QVERIFY(checkEntry(batches[0][0], DocumentChangeKind::Insert, 0, 1));
+    QVERIFY(checkEntry(batches[0][1], DocumentChangeKind::Delete, 0, 1));
+
+    // Move entry: line=from, count=to
+    batches.clear();
+    mDoc->moveLine(0, 1, true);
+    QCOMPARE(batches.count(), 1);
+    QVERIFY(checkEntry(batches[0][0], DocumentChangeKind::Move, 0, 1));
+}
+
+void TestDocument::test_reparse()
+{
+    QSignalSpy reparseSpy(mDoc.get(), &Document::linesReparsed);
+
+    // setSyntaxer reparses the whole (empty) document itself
+    mDoc->setSyntaxer(std::make_shared<CppSyntaxer>());
+    QCOMPARE(reparseSpy.count(), 1);
+
+    // the edit primitives reparse synchronously: the document manages its
+    // syntax states without any view attached
+    reparseSpy.clear();
+    mDoc->putLine(0, "int main() {", false);
+    QCOMPARE(mDoc->braceLevel(0), 1);
+    QCOMPARE(reparseSpy.count(), 1);
+    QCOMPARE(reparseSpy.takeFirst().at(0).toInt(), 0);
+
+    reparseSpy.clear();
+    mDoc->insertLine(1, "}", false);
+    QCOMPARE(mDoc->braceLevel(1), 0);
+    QCOMPARE(reparseSpy.count(), 1);
+    QCOMPARE(reparseSpy.takeFirst().at(0).toInt(), 1);
+
+    // an unchanged putLine still reparses (and emits): its job is also to
+    // repair syntax states from this line onward, which may be stale after
+    // earlier edits even when this line's text is unchanged
+    reparseSpy.clear();
+    mDoc->putLine(1, "}", false);
+    QCOMPARE(reparseSpy.count(), 1);
+
+    // parseToEnd: editing line 0 reparses forward until the states converge
+    reparseSpy.clear();
+    mDoc->putLine(0, "void f() {}", true);
+    QCOMPARE(mDoc->braceLevel(0), 0);
+    QCOMPARE(reparseSpy.count(), 1);
+}
+
+void TestDocument::test_delete_lines_reparse_scope()
+{
+    mDoc->setSyntaxer(std::make_shared<CppSyntaxer>());
+    mDoc->setContents({"0", "1", "2", "3", "4", "5", "6", "7"});
+    QSignalSpy reparseSpy(mDoc.get(), &Document::linesReparsed);
+
+    mDoc->deleteLines(2, 3, true);
+    QCOMPARE(reparseSpy.count(), 1);
+    QList<QVariant> args = reparseSpy.takeFirst();
+    QCOMPARE(args.at(0).toInt(), 2);
+    QCOMPARE(args.at(1).toInt(), 3);
+
+    reparseSpy.clear();
+    mDoc->deleteLines(1, 1, true);
+    QCOMPARE(reparseSpy.count(), 1);
+    args = reparseSpy.takeFirst();
+    QCOMPARE(args.at(0).toInt(), 1);
+    QCOMPARE(args.at(1).toInt(), 2);
+
+    reparseSpy.clear();
+    int eof = mDoc->count();
+    mDoc->deleteLines(eof - 1, 1, true);
+    QCOMPARE(reparseSpy.count(), 1);
+    args = reparseSpy.takeFirst();
+    QCOMPARE(args.at(0).toInt(), eof - 1);
+    QCOMPARE(args.at(1).toInt(), INT_MAX);
+
+    mDoc->setText("int before;\n"
+                  "/* comment\n"
+                  "deleted 1\n"
+                  "deleted 2\n"
+                  "*/\n"
+                  "int after;\n"
+                  "int tail;");
+    reparseSpy.clear();
+    mDoc->deleteLines(2, 3, true);
+    QCOMPARE(reparseSpy.count(), 1);
+    args = reparseSpy.takeFirst();
+    QCOMPARE(args.at(0).toInt(), 2);
+    QCOMPARE(args.at(1).toInt(), mDoc->count());
+    auto syntaxer = mDoc->createSyntaxerInstance();
+    QVERIFY(syntaxer->isCommentNotFinished(mDoc->getSyntaxState(2)));
+    QVERIFY(syntaxer->isCommentNotFinished(mDoc->getSyntaxState(3)));
+}
+
+void TestDocument::test_insert_lines_deferred_reparse()
+{
+    mDoc->setSyntaxer(std::make_shared<CppSyntaxer>());
+    mDoc->setContents({"int a;", "int b;"});
+    QSignalSpy reparseSpy(mDoc.get(), &Document::linesReparsed);
+
+    mDoc->insertLines(1, 2, false);
+    QCOMPARE(reparseSpy.count(), 1);
+    QList<QVariant> args = reparseSpy.takeFirst();
+    QCOMPARE(args.at(0).toInt(), 1);
+    QCOMPARE(args.at(1).toInt(), 3);
+
+    mDoc->setContents({"int a;", "int b;"});
+    reparseSpy.clear();
+    int reparsedLines = 0;
+    QObject context;
+    connect(mDoc.get(), &Document::linesReparsed, &context,
+            [&](int firstLine, int endLine) {
+        reparsedLines += endLine - firstLine;
+    });
+    mDoc->beginUpdate();
+    mDoc->insertLinesDeferred(1, 3);
+    mDoc->putLine(1, "int one;", false);
+    mDoc->putLine(2, "", false);
+    mDoc->putLine(3, "int three;", true);
+    mDoc->endUpdate();
+
+    QCOMPARE(mDoc->content(), QStringList({"int a;", "int one;", "", "int three;", "int b;"}));
+    QCOMPARE(reparsedLines, 3);
+    QCOMPARE(reparseSpy.count(), 3);
+    for (int line = 0; line < mDoc->count(); ++line)
+        QVERIFY(mDoc->getSyntaxState(line));
+}
+
+void TestDocument::test_gas_directive_state_cascade()
+{
+    mDoc->setSyntaxer(std::make_shared<GASSyntaxer>());
+    mDoc->setText("mov eax, ebx\n"
+                  ".intel_syntax noprefix\n"
+                  "mov ecx, edx\n"
+                  "mov esi, edi");
+    auto checkState = [&](int line, GASSyntaxer::SyntaxMode mode, bool prefix) {
+        auto state = std::dynamic_pointer_cast<GASSyntaxer::GASSyntaxState>(
+                    mDoc->getSyntaxState(line));
+        QVERIFY(state);
+        QCOMPARE(state->syntaxMode, mode);
+        QCOMPARE(state->prefixRegisterNames, prefix);
+    };
+    checkState(0, GASSyntaxer::SyntaxMode::ATT, true);
+    checkState(2, GASSyntaxer::SyntaxMode::Intel, false);
+    checkState(3, GASSyntaxer::SyntaxMode::Intel, false);
+
+    mDoc->deleteLine(1, true);
+    checkState(1, GASSyntaxer::SyntaxMode::ATT, true);
+    checkState(2, GASSyntaxer::SyntaxMode::ATT, true);
+
+    mDoc->insertLine(1, ".intel_syntax noprefix", true);
+    checkState(2, GASSyntaxer::SyntaxMode::Intel, false);
+    checkState(3, GASSyntaxer::SyntaxMode::Intel, false);
+
+    mDoc->putLine(1, ".att_syntax prefix", true);
+    checkState(2, GASSyntaxer::SyntaxMode::ATT, true);
+    checkState(3, GASSyntaxer::SyntaxMode::ATT, true);
+
+    mDoc->setText("mov eax, ebx\n"
+                  ".intel_syntax noprefix\n"
+                  "mov ecx, edx\n"
+                  ".att_syntax prefix\n"
+                  "mov esi, edi");
+    mDoc->deleteLines(1, 2, true);
+    checkState(1, GASSyntaxer::SyntaxMode::ATT, true);
+    checkState(2, GASSyntaxer::SyntaxMode::ATT, true);
+}
+
 void TestDocument::test_find_last_line_by_seq()
 {
-    mDoc=std::make_shared<Document>(QFont{});
+    mDoc=std::make_shared<Document>();
     QByteArray encoding;
 
     mDoc->loadFromFile("resources/test1.cpp",ENCODING_AUTO_DETECT,encoding);
@@ -519,14 +1110,191 @@ void TestDocument::test_find_last_line_by_seq()
 
 void TestDocument::test_crash_on_debian_amd_64()
 {
-    mDoc=std::make_shared<Document>(QFont{});
+    mDoc=std::make_shared<Document>();
     QByteArray encoding;
 
     mDoc->loadFromFile("resources/queue1.cpp",ENCODING_AUTO_DETECT,encoding);
 
     QCOMPARE(mDoc->getLine(0), "#include <iostream>");
-    QCOMPARE(mDoc->charToGlyphStartPosition(0, mDoc->getLine(0), 0),0);
+    QCOMPARE(mDoc->charToGlyphIndex(0, 0),0);
 }
+
+void TestDocument::test_fold_state_dirty()
+{
+    // foldStateDirty is delivered as a contentChanged parameter
+    bool foldStateDirty = false;
+    connect(mDoc.get(), &Document::contentChanged, this,
+            [&](const DocumentChangeSet &, bool dirty, int){
+        foldStateDirty = dirty;
+    });
+
+    mDoc->setSyntaxer(std::make_shared<CppSyntaxer>());
+    mDoc->setText("int main() {\n    int x = 1;\n}\n");
+    // reparseAll is wholesale: always dirty
+    QVERIFY(foldStateDirty);
+
+    // an edit that cannot change the block pairing leaves the flag clear
+    mDoc->putLine(1, "    int x = 2;", false);
+    QVERIFY(!foldStateDirty);
+
+    // inserting a plain line: still clear
+    mDoc->insertLine(2, "    int y = 3;", false);
+    QVERIFY(!foldStateDirty);
+
+    // inserting a line that opens a block: dirty (its fresh state carries
+    // a blockStarted delta)
+    mDoc->insertLine(2, "    if (x) {", false);
+    QVERIFY(foldStateDirty);
+
+    // editing inside the new block without touching braces: clear again
+    mDoc->putLine(3, "    int z = 4;", false);
+    QVERIFY(!foldStateDirty);
+
+    // deleting a plain line without reparse: clear
+    mDoc->deleteLine(1, false);
+    QVERIFY(!foldStateDirty);
+
+    // deleting a line that opens a block without reparse: dirty via the
+    // deleted line's stored state
+    mDoc->deleteLine(1, false); // deletes "    if (x) {"
+    QVERIFY(foldStateDirty);
+
+    // replacing a brace line via putLine: dirty
+    mDoc->putLine(2, "    int w = 5;", false); // replaces "}"
+    QVERIFY(foldStateDirty);
+
+    // moving a plain line among plain lines: clear
+    mDoc->setText("int main() {\n    int a;\n    int b;\n    int c;\n}\n");
+    mDoc->moveLine(1, 2, false); // moves "    int a;" after "    int b;"
+    QVERIFY(!foldStateDirty);
+
+    // moving a brace line: dirty via the moved line's stored state
+    mDoc->moveLine(0, 1, false); // moves "int main() {"
+    QVERIFY(foldStateDirty);
+}
+
+void TestDocument::test_reparse_freeze_line_follows_edits()
+{
+    mDoc->setSyntaxer(std::make_shared<TextSyntaxer>());
+    int freezeLine = -1;
+    connect(mDoc.get(), &Document::contentChanged, this,
+            [&](const DocumentChangeSet &, bool, int line, bool) {
+        freezeLine = line;
+    });
+
+    mDoc->setText("0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15");
+    mDoc->beginUpdate();
+    mDoc->putLine(5, "changed", false);
+    mDoc->insertLines(2, 3, false);
+    mDoc->endUpdate();
+    QCOMPARE(freezeLine, 9);
+
+    mDoc->setText("0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15");
+    mDoc->beginUpdate();
+    mDoc->putLine(5, "changed", false);
+    mDoc->deleteLines(2, 2, false);
+    mDoc->endUpdate();
+    QCOMPARE(freezeLine, 4);
+
+    mDoc->setSyntaxer(std::make_shared<CppSyntaxer>());
+    mDoc->setText("void f() {\n}");
+    mDoc->deleteLine(1, true);
+    QCOMPARE(freezeLine, mDoc->count());
+}
+
+void TestDocument::test_edit_operations_are_batched()
+{
+    // contract: every public content edit operation runs inside exactly
+    // one update batch: changing() once, contentChanged() once (with the
+    // change set), changed() once, and inUpdate() is false afterwards
+    int changingCount = 0;
+    int contentChangedCount = 0;
+    int changedCount = 0;
+    connect(mDoc.get(), &Document::changing, this, [&]{
+        changingCount++;
+    });
+    connect(mDoc.get(), &Document::contentChanged, this,
+            [&](const DocumentChangeSet &changes, bool, int, bool){
+        contentChangedCount++;
+        QVERIFY(!changes.isEmpty());
+    });
+    connect(mDoc.get(), &Document::changed, this, [&]{
+        changedCount++;
+    });
+
+    QString fixture = writeFixture("batch_fixture.txt", "line0\nline1\nline2\nline3\n");
+    auto verify = [&](const char *name, const auto &op) {
+        mDoc->setText("line0\nline1\nline2\nline3");
+        changingCount = 0;
+        contentChangedCount = 0;
+        changedCount = 0;
+        op();
+        QVERIFY2(changingCount == 1, name);
+        QVERIFY2(contentChangedCount == 1, name);
+        QVERIFY2(changedCount == 1, name);
+        QVERIFY2(!mDoc->inUpdate(), name);
+    };
+
+    verify("setText", [&]{ mDoc->setText("a\nb"); });
+    verify("setContents", [&]{ mDoc->setContents({"a", "b"}); });
+    verify("putLine", [&]{ mDoc->putLine(0, "changed", false); });
+    verify("addLine", [&]{ mDoc->addLine("new"); });
+    verify("addLines", [&]{ mDoc->addLines({"a", "b"}); });
+    verify("insertLine", [&]{ mDoc->insertLine(1, "ins", false); });
+    verify("insertLines", [&]{ mDoc->insertLines(1, 2, false); });
+    verify("deleteLine", [&]{ mDoc->deleteLine(1, false); });
+    verify("deleteLines", [&]{ mDoc->deleteLines(1, 2, false); });
+    verify("moveLine", [&]{ mDoc->moveLine(0, 2, false); });
+    verify("clear", [&]{ mDoc->clear(); });
+    verify("loadFromFile", [&]{
+        QByteArray encoding;
+        mDoc->loadFromFile(fixture, ENCODING_AUTO_DETECT, encoding);
+    });
+
+    // an explicit outer batch coalesces several operations into one
+    // notification round
+    mDoc->setText("line0\nline1\nline2\nline3");
+    changingCount = 0;
+    contentChangedCount = 0;
+    changedCount = 0;
+    mDoc->beginUpdate();
+    mDoc->insertLine(1, "a", false);
+    mDoc->putLine(2, "b", false);
+    mDoc->deleteLine(3, false);
+    mDoc->endUpdate();
+    QCOMPARE(changingCount, 1);
+    QCOMPARE(contentChangedCount, 1);
+    QCOMPARE(changedCount, 1);
+    QVERIFY(!mDoc->inUpdate());
+}
+
+void TestDocument::test_content_version()
+{
+    // the content version is bumped once per batch that changes content;
+    // background wrap-layout workers use it to abort stale computations
+    Document initialDocument;
+    QCOMPARE(initialDocument.contentVersion(), 1);
+    int v0 = mDoc->contentVersion();
+    mDoc->setText("line0\nline1\nline2\nline3");
+    QCOMPARE(mDoc->contentVersion(), v0 + 1);
+
+    mDoc->putLine(0, "changed", false);
+    QCOMPARE(mDoc->contentVersion(), v0 + 2);
+
+    // several edits inside one outer batch bump it only once
+    mDoc->beginUpdate();
+    mDoc->insertLine(1, "a", false);
+    mDoc->putLine(2, "b", false);
+    mDoc->deleteLine(3, false);
+    mDoc->endUpdate();
+    QCOMPARE(mDoc->contentVersion(), v0 + 3);
+
+    // a batch without content changes does not bump it
+    mDoc->beginUpdate();
+    mDoc->endUpdate();
+    QCOMPARE(mDoc->contentVersion(), v0 + 3);
+}
+
 
 void TestDocument::initSignalTest()
 {
@@ -588,6 +1356,53 @@ void TestDocumentHelpers::test_searchForSegmentIdx()
     QCOMPARE(searchForSegmentIdx(segments,maxVal,14), 2);
     QCOMPARE(searchForSegmentIdx(segments,maxVal,15), 3);
     QCOMPARE(searchForSegmentIdx(segments,maxVal,16), 3);
+}
+
+}
+
+namespace QSynedit {
+void TestDocument::test_code_block_delta_lexical_context()
+{
+    mDoc->setSyntaxer(std::make_shared<CppSyntaxer>());
+
+    // braces inside block comments don't count
+    mDoc->setText("/* { */\nint main() {\n/* {\n*/\n}");
+    QCOMPARE(mDoc->blockStarted(0), 0);
+    QCOMPARE(mDoc->blockEnded(0), 0);
+    QCOMPARE(mDoc->blockStarted(1), 1);
+    QCOMPARE(mDoc->blockStarted(2), 0);
+    QCOMPARE(mDoc->blockEnded(4), 1);
+
+    // line comment doesn't affect the next line
+    mDoc->setText("// {\nint x;");
+    QCOMPARE(mDoc->blockStarted(0), 0);
+    QCOMPARE(mDoc->blockStarted(1), 0);
+
+    // braces in string/char literals don't count
+    mDoc->setText("const char *s = \"{\";\nchar c = '}';");
+    QCOMPARE(mDoc->blockStarted(0), 0);
+    QCOMPARE(mDoc->blockEnded(0), 0);
+    QCOMPARE(mDoc->blockStarted(1), 0);
+    QCOMPARE(mDoc->blockEnded(1), 0);
+
+    // same-line {} cancels out; }{ yields one ended plus one started
+    mDoc->setText("int main() {}\n}{");
+    QCOMPARE(mDoc->blockStarted(0), 0);
+    QCOMPARE(mDoc->blockEnded(0), 0);
+    QCOMPARE(mDoc->blockStarted(1), 1);
+    QCOMPARE(mDoc->blockEnded(1), 1);
+
+    // an unclosed block comment swallows the braces below...
+    mDoc->setText("int a;\nvoid f() {\n    x++;\n}");
+    QCOMPARE(mDoc->blockStarted(1), 1);
+    mDoc->insertLine(1, "/*", true);
+    QCOMPARE(mDoc->blockStarted(2), 0); // swallowed by the comment
+    QCOMPARE(mDoc->blockStarted(1), 0); // "/*" itself has no brace
+    QCOMPARE(mDoc->blockEnded(4), 0);   // "}" is inside the comment too
+    // ...and completing the comment makes them count again
+    mDoc->insertLine(2, "*/", true);
+    QCOMPARE(mDoc->blockStarted(3), 1);
+    QCOMPARE(mDoc->blockEnded(5), 1);
 }
 
 }

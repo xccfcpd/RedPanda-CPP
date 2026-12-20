@@ -25,8 +25,6 @@ CodeFoldingOptions::CodeFoldingOptions():
     fillIndents{false},
     rainbowIndentGuides{true},
     rainbowIndents{true},
-    showCollapsedLine{true},
-    collapsedLineColor{"black"},
     folderBarLinesColor{"black"},
     indentGuidesColor("gray")
 {
@@ -34,12 +32,9 @@ CodeFoldingOptions::CodeFoldingOptions():
 }
 
 
-CodeBlock::CodeBlock(PCodeBlock parent, int fromLine, int toLine)
+CodeBlock::CodeBlock(PCodeBlock parentBlock, int from, int to, CodeBlockKind blockKind)
+    : fromLine{from}, toLine{to}, kind{blockKind}, collapsed{false}, parent{parentBlock}
 {
-    this->parent = parent;
-    this->fromLine = fromLine;
-    this->toLine = toLine;
-    this->collapsed = false;
 }
 
 bool CodeBlock::parentCollapsed() const

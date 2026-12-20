@@ -29,7 +29,7 @@
 #include <QString>
 #include <QTime>
 #include <QApplication>
-#include "../editor.h"
+#include "../editor/editor.h"
 #include "../mainwindow.h"
 #include "../editormanager.h"
 #include "../parser/cppparser.h"
@@ -39,15 +39,15 @@
 
 #define COMPILE_PROCESS_END "---//END//----"
 
-Compiler::Compiler(const QString &filename, bool onlyCheckSyntax):
+Compiler::Compiler(const QString &filename, bool onlyCheckSyntax,
+                   const PCppParser &parserForFile):
     QThread{},
     mOnlyCheckSyntax{onlyCheckSyntax},
     mFilename{filename},
     mRebuild{false},
-    mParserForFile{},
+    mParserForFile{parserForFile},
     mForceEnglishOutput{false}
 {
-    mParserForFile = nullptr;
 }
 
 void Compiler::run()
@@ -767,17 +767,19 @@ void Compiler::runCommand(const QString &cmd, const QStringList &arguments, cons
             return;
         };
     }
-    process.connect(&process, &QProcess::errorOccurred,
+    QObject::connect(&process, &QProcess::errorOccurred, &process,
                     [&](){
                         errorOccurred= true;
                     });
-    process.connect(&process, &QProcess::readyReadStandardError,[&process,this,compilerErrorUTF8](){
+    QObject::connect(&process, &QProcess::readyReadStandardError, &process,
+                    [&process,this,compilerErrorUTF8](){
         if (compilerErrorUTF8)
             this->error(QString::fromUtf8(process.readAllStandardError()));
         else
             this->error(QString::fromLocal8Bit( process.readAllStandardError()));
     });
-    process.connect(&process, &QProcess::readyReadStandardOutput,[&process,this,outputUTF8,&outputFile,&output](){
+    QObject::connect(&process, &QProcess::readyReadStandardOutput, &process,
+                    [&process,this,outputUTF8,&outputFile,&output](){
         if (!outputFile.isEmpty()) {
             output.write(process.readAllStandardOutput());
         } else {
@@ -787,7 +789,8 @@ void Compiler::runCommand(const QString &cmd, const QStringList &arguments, cons
                 this->log(QString::fromLocal8Bit( process.readAllStandardOutput()));
         }
     });
-    process.connect(&process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),[this](){
+    QObject::connect(&process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                    &process, [this](){
         this->error(COMPILE_PROCESS_END);
     });
     process.start();
@@ -841,16 +844,6 @@ void Compiler::runCommand(const QString &cmd, const QStringList &arguments, cons
 QString Compiler::escapeCommandForLog(const QString &cmd, const QStringList &arguments)
 {
     return escapeCommandForPlatformShell(extractFileName(cmd), arguments);
-}
-
-const PCppParser &Compiler::parserForFile() const
-{
-    return mParserForFile;
-}
-
-void Compiler::setParserForFile(const PCppParser &newParserForFile)
-{
-    mParserForFile = newParserForFile;
 }
 
 const std::shared_ptr<Project> &Compiler::project() const

@@ -1,3 +1,147 @@
+Red Panda C++ Version 4.0
+
+  - enhancement: Avoid unnecessary terminal member return-type evaluation during semantic highlighting.
+  - fix: Preserve direct symbol identity for aliases and overloads in hints, navigation, semantic highlighting, and project rename, including dependent aliases such as basic_string::_If_sv.
+  - fix: Escape C++ template types in function tips and simplify same-class and conditional return types without losing parameter bindings.
+  - fix: Preserve declaration identity through using-declarations, restoring member completion for types imported with using std::string.
+  - fix: Preserve alias display metadata through alias target reconstruction and template bindings in parser hints.
+  - fix: Resolve namespace-scope binary operators during expression evaluation, including std::string concatenation and auto type deduction.
+  - enhancement: Highlight printf-style format specifiers in C/C++ strings with an independently configurable color.
+  - fix: Resolve types and members declared through global or local using-namespace directives during completion.
+  - fix: Limit using-namespace completion to visible namespaces and only child namespaces after a scope operator.
+  - fix: Suppress automatic completion while entering variable and parameter names after built-in, aliased, qualified, or template types.
+  - enhancement: Show resolved overload signatures with bound parameter types and source parameter names in parser hints, preserving concise public aliases and hiding inline namespace details.
+  - fix: Resolve receiver and per-overload template bindings in function tips, including empty argument lists and same-class member types.
+  - enhancement: Share type-resolution caches across function-tip overloads while keeping each overload's result independent.
+  - enhancement: Suggest both the namespace keyword and visible namespaces after using, and all members after using std::.
+  - fix: Place the caret after empty parentheses for const no-argument functions and render function-tip qualifiers without an extra closing parenthesis.
+  - enhancement: Up/Down key would loop instead of hide function tips when at first/last tip.
+  - enhancement: Auto detect string encoding for vars in Debug Local Panel.
+  - fix: Replay every matching occurrence of repeatedly included unguarded headers without overwriting earlier conditions or rebuilding stable statements.
+  - fix: Parse GNU __restrict/__restrict__ pointer qualifiers in function declarations, restoring function tips for C headers such as stdio.h.
+  - enhancement: Support common GNU/MS declaration specifiers and expression types for typeof/alignof, __int128, __float128, and complex values.
+  - enhancement: Rewrite the C++ parser with structured declarations, scoped statements, and on-demand type evaluation.
+  - enhancement: Make Find References and Rename Symbol scope-aware, with overload selection, linked symbol renaming, and atomic rename previews.
+  - enhancement: Support atomic symbol renaming across project files while rejecting declarations, definitions, or references outside the project.
+  - enhancement: Refresh compiler type, version, detected paths, and tool selection when loading or selecting a compiler configuration, while preserving custom settings.
+  - enhancement: Use consistent Unicode-aware whole-word matching and search open buffers in Find in Files without changing editor state.
+  - fix: Correct multi-line and zero-length replacements, and keep Replace All in one Undo group.
+  - change: Open Find in Files with an empty search field; do not prefill Find or Replace with the word under the caret when there is no selection.
+  - enhancement: Remember Find in Files case sensitivity, whole-word, and regex options.
+  - enhancement: Add a Find in Files button to the main window's Search panel.
+  - fix: Correctly replace only selected Find in Files results, including case-insensitive, regex, Unicode, and multi-line matches.
+  - fix: Use the selected-item highlight palette for matched text in search results.
+  - fix: Exclude inactive preprocessor branches from semantic reference searches.
+  - fix: Finish scanning the current line after finding a TODO, preserving C/C++ parser state and avoiding false parenthesis warnings.
+  - enhancement: Add per-file checkboxes to Find in Files results for selecting all matches in a file, with partial-selection indication.
+  - enhancement: Keep the class browser responsive during parsing, preserve expanded and selected items after incremental refreshes, and clear it immediately when switching editors.
+  - enhancement: Speed up application shutdown by leaving parser resource reclamation to the operating system, and avoid redundant parser resets when closing all editors.
+  - enhancement: Stop obsolete parsing when editors are hidden, and parse only the final active file after batch editor changes.
+  - enhancement: Avoid duplicate full parses when opening files and use editor content versions to skip unchanged conditional reparsing.
+  - fix: Build scopes for function-argument and nested lambdas, and invalidate user-header statements correctly on reparse.
+  - fix: Reuse parsed lambda statements during type evaluation without duplicating model entries.
+  - fix: Preserve nested scope operators in template arguments and decltype expressions during declaration lookup.
+  - enhancement: Locate the symbol under the caret in the current file's class browser from the editor context menu or a configurable shortcut.
+  - enhancement: Hide generated names of anonymous types in the class browser and place them before named types of the same kind by definition line.
+  - enhancement: Sort macros before other symbol kinds in the class browser.
+  - fix: Group File Properties under File in the shortcut settings.
+  - change: Remove the class browser's whole-project symbol view; it now shows the current file's C/C++ context.
+  - change: Remove the option to clear symbol tables when an editor is hidden; showing an editor reparses it only when needed.
+  - fix: Correctly distinguish extern declarations from initialized definitions, merge local extern declarations with external symbols, and recognize static data-member declarations.
+  - fix: Recompute statement linkage and declaration properties after invalidating declarations or definitions.
+  - fix: Avoid treating type-less function calls as declarations while preserving constructors and deduction guides.
+  - enhancement: Improve editor painting and semantic highlighting performance, and keep identifier colors stable until background parsing completes.
+  - fix: Show code completion immediately after namespace and member access operators, before typing the next identifier.
+  - fix: Resolve standard C function aliases to their real declarations, preventing completion confirmation from hanging on symbols such as std::abort.
+  - fix: Resolve std::function calls and assignments without hanging or losing function-signature template bindings.
+  - fix: Preserve deleted declarations and conversion-operator target types, and resolve inherited members through aliases and template specializations.
+  - fix: Handle compiler-specific preprocessor builtins and C _Complex declarations correctly.
+  - fix: Merge template declarations and definitions using positional parameter normalization, and bind member-template arguments correctly.
+  - fix: Resolve using-declared base members and const member operators alongside nonmember overloads, without recursively expanding type aliases.
+  - enhancement: Avoid full-document layout recalculation for single-line edits and update horizontal scrolling only when the maximum line width is valid.
+  - enhancement: Avoid full-document pending-layout scans when scheduling editor layout work.
+  - enhancement: Move non-urgent multi-line layout work off the UI thread during bulk edits.
+  - enhancement: Avoid reparsing as many lines after a deletion as were deleted, while preserving syntax-state convergence.
+  - enhancement: Avoid parsing temporary empty lines during multi-line insertion and paste.
+  - enhancement: Remove invalidated code-folding blocks in one pass after large deletions.
+  - enhancement: Reduce recursive locking during syntax-state reparse.
+  - enhancement: Improve compatibility with Clang and libc++ headers.
+  - enhancement: Evaluate C++20 constraints lazily when resolving functions and templates.
+  - fix: Correctly parse anonymous struct/enum definitions used by typedefs or variable declarations, with unique internal type names.
+  - fix: Clicking the gutter mark area toggles breakpoints, while clicking line numbers selects whole lines.
+  - fix: Show enum types and their values in the class browser without duplicate entries.
+  - fix: Column mode doesn't work.
+  - enhancement: Split the editor to two View.
+  - enhancement: Rewrite the preprocessor's macro expansion engine with a pp-token based expander.
+  - enhancement: Support __VA_OPT__ in macro definitions.
+  - enhancement: Support the GNU ", ## __VA_ARGS__" idiom (drop the comma when variadic arguments are empty).
+  - fix: Expand #if conditions with the same engine as code lines; support character constants and the full iso646 alternative token set (not only and/or), and evaluate leftover identifiers to 0 per the standard.
+  - fix: __has_include checks file existence instead of whether the file was already included.
+  - fix: #elifdef/#elifndef now work (the C++23 detection was defeated by the 'L' suffix of __cplusplus values).
+  - fix: Preprocessor directives with leading whitespace are recognized.
+  - fix: Raw strings are correctly handled while stripping comments and expanding macros.
+  - fix: The stringize operator '#' escapes quotes and backslashes in macro arguments, and whitespace before '#' is preserved.
+  - fix: Macro invocations with a mismatched argument count are left unexpanded (consistent with compilers).
+  - fix: More than 9 macro parameters and literal '%' in macro bodies are correctly expanded.
+  - fix: Branch visibility map restored one line early after #else/#elif (inactive code graying in the editor).
+  - fix: Environment-sensitive headers are re-scanned at each include point, and headers changed on disk are re-scanned, instead of replaying stale defines.
+  - fix: Preprocessor no longer crashes when parsing headers like <bits/stdc++.h> (a replay-cache invalidation could drop a header's recorded file info when it was already transitively included, and over-eager environment-sensitivity rescanning duplicated parser statements).
+  - enhancement: Replay preprocessor define/undef results correctly and avoid cascading header invalidation and expensive statement cleanup on stable reparses.
+  - fix: Immediately invalidate replay records whose ordered boundary prefix contains a changed header.
+  - change: Remove the "Included files only parse once" option (proved useless).
+  - enhancement: Include cycles now behave like real compilers (unguarded files are re-entered and re-scanned, bounded by a nesting depth of 200).
+  - fix: Undoing a multi-line paste or selection replacement with auto-indent preserves existing text and uses valid caret positions.
+  - fix: Undo correctly restores text removed by Trim Trailing Spaces.
+  - fix: Undo paired-symbol Backspace deletion as one edit.
+  - fix: Keep editor backup files alive across edits and truncate them before rewriting.
+  - fix: Continue automatic project-file saving after non-project editors.
+  - enhancement: Speed up large problem-case output comparisons and report unreadable or invalid UTF-8 expected-output files.
+  - enhancement: Highlight mismatched problem-case lines with error-colored underlined text and matching line numbers.
+  - fix: Preserve problem hints and portable case paths, and correctly import Free Problem Set case names and split CDATA content.
+  - enhancement: Reduce HTML export size, preserve whitespace with standards-compliant markup, and improve RTF Unicode compatibility.
+  - enhancement: Share line-based semantic highlighting between editor painting and HTML/RTF export, reducing repeated expression evaluation.
+  - fix: Correct export range cleanup, HTML line numbering and escaping, and repeated RTF export state.
+  - fix: Prevent RTF colors with equal HSV brightness from sharing a color-table index.
+  - fix: Clear C++ parser associations when an editor switches to a non-C/C++ file type.
+  - fix: Undoing drag-and-drop editing restores the pre-drag caret, including reversed selections.
+  - fix: Ctrl+hover now shows the pointing-hand cursor on jumpable identifiers.
+  - fix: Inserting a line at the document start keeps the viewport at the first line.
+  - enhancement: Click line numbers to select whole lines, and Shift+click to select a range.
+  - enhancement: Resolve common STL container, iterator, smart pointer, and traditional algorithm expression chains for completion, navigation, hints, and function tips.
+  - enhancement: Evaluate declval/decltype expressions with outer template bindings.
+  - enhancement: Evaluate noexcept for selected ordinary and function-object calls, including conditional specifications.
+  - fix: Completion and function tips now follow overloaded operator-> and collect function overloads from the actual namespace or class scope.
+  - fix: Correctly parse direct-initialized variables and out-of-line special members from inline namespaces.
+  - fix: Deduplicate matching pointer/array layers during template argument deduction and reject invalid builtin-to-class conversions.
+  - fix: Resolve template arguments and lexical bindings through chained constant aliases.
+  - fix: Expose unscoped enumerators through both outer and enum-type scopes in completion and the class browser.
+  - fix: The class browser no longer crashes when displaying inline namespace aliases.
+  - fix: Correct ASM single-quote strings and binary suffixes, and trailing-space detection in ASM and plain text.
+  - fix: GAS syntax directives now control register highlighting and remain correct across incremental edits.
+  - fix: Class browser navigation preserves the C/C++ context and opens extensionless headers as C++ instead of plain text.
+  - fix: Headers opened with a context are parsed through that context instead of being reparsed without its macro environment.
+  - fix: Background syntax checking uses an unmodified header's context source file when appropriate, including while the context is being parsed.
+  - fix: Correctly parse nested template prefixes on out-of-line member definitions and extern template explicit instantiations.
+  - change: The class browser shows direct members from the selected files and no longer has an inherited-member display toggle.
+  - fix: Nested include guards are recognized correctly, so repeatedly included headers are scanned once and their active contents are not grayed out.
+  - enhancement: Editor tab tooltips show the parsing context file.
+  - fix: Compiler-defined macros use macro highlighting and show parser hints.
+  - change: Text drag-and-drop now requires both the system drag distance and drag time.
+  - fix: Text selection starts only after moving at least one glyph width or one line height, and can shrink back to its start.
+  - fix: Mouse positioning immediately shows the caret and restarts its visible blink phase.
+  - fix: Use normal symbol colors for collapsed fold placeholders, allow the caret at the placeholder end, and remove collapsed-line underlines.
+  - fix: Restore rainbow colors for brackets, indentation, and indent guides.
+  - fix: Preserve preprocessor fold boundaries on lines containing block comments, and expand the fold when editing at its closing directive.
+  - fix: Keep #elif/#else branch delimiters visible when folding preprocessor branches.
+  - fix: Offer predefined macros such as __cplusplus after #ifdef/#ifndef/#undef.
+  - fix: Preserve text following a fold's closing brace and expand affected folded blocks independently in each view before editing them.
+  - enhancement: Support folding multi-line C/C++ block and Doxygen comments.
+  - enhancement: Support the function-local predefined identifier __func__ in completion, highlighting, type evaluation, and parser hints.
+  - enhancement: Double-click selection now picks words at token boundaries and inside strings, comments, and macro definitions.
+  - fix: Goto declaration/definition jumps to the occurrence's source column instead of the start of its line.
+  - fix: Tabs-to-spaces inserts the correct number of spaces at every tab stop, independent of font metrics.
+  - enhancement: With tabs-to-spaces enabled, Backspace/Delete at tab stops remove spaces to the previous/next tab stop.
+
 Red Panda C++ Version 3.5
   - fix: Switching the compiler set in Options keeps the edits and the exact compile options of the previous set instead of leaving an empty option in it, and the custom compiler/linker argument boxes keep their frames after switching between GCC and Clang sets. The selected tab in the compiler option tabs and in the compiler directory tabs now closes its bottom border so the tab row has a continuous outline.
   - enhancement: A folder dropped on the project tree keeps its layout: the files it contains are added recursively, and in the custom view one group is created per folder (the dropped folder first), existing groups are reused and the new ones are expanded. In the file system view, which only mirrors the project directory, the status bar says that the layout is kept only in the custom view.

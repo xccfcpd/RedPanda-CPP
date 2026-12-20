@@ -27,8 +27,9 @@
 
 FileCompiler::FileCompiler(const QString &filename, const QByteArray &encoding,
                            FileType fileType,
-                           CppCompileType compileType, bool onlyCheckSyntax):
-    Compiler{filename, onlyCheckSyntax},
+                           CppCompileType compileType, bool onlyCheckSyntax,
+                           const PCppParser &parserForFile):
+    Compiler{filename, onlyCheckSyntax, parserForFile},
     mEncoding{encoding},
     mCompileType{compileType},
     mFileType{fileType}
@@ -180,9 +181,9 @@ bool FileCompiler::prepareForCompile()
 //                    break;
 //                }
 //                attr = syntaxer.getTokenAttribute();
-//                if (attr->tokenType() != QSynedit::TokenType::Space
-//                        && attr->tokenType()!=QSynedit::TokenType::String
-//                        && attr->tokenType()!=QSynedit::TokenType::Character)
+//                if (syntaxer.getTokenType() != QSynedit::TokenType::Space
+//                        && syntaxer.getTokenType()!=QSynedit::TokenType::String
+//                        && syntaxer.getTokenType()!=QSynedit::TokenType::Character)
 //                    lastToken=token;
 //                syntaxer.next();
 //            }

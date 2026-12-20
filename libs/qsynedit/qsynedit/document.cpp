@@ -15,14 +15,15 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "document.h"
+#include "glyphcalculator.h"
 #include "qt_utils/utils.h"
+#include "syntaxer/textfile.h"
 #include <QDataStream>
 #include <QFile>
 #include <QTextStream>
 #include <QMutexLocker>
 #include <stdexcept>
 #include <QMessageBox>
-#include <cmath>
 #include <optional>
 #include "qt_utils/charsetinfo.h"
 #include <QDateTime>
@@ -30,23 +31,198 @@
 
 namespace QSynedit {
 
-Document::Document(const QFont& font, QObject *parent):
+Document::Document(QObject *parent):
     QObject{parent},
-    mSetLineWidthLockCount{0},
-    mMaxLineChangedInSetLinesWidth{false},
-    mMutex{},
-    mGlyphCalculator{font}
+    mMutex{}
 {
     mAppendNewLineAtEOF = true;
     mNewlineType = NewlineType::Windows;
-    mIndexOfLongestLine = -1;
     mUpdateCount = 0;
-    mUpdateDocumentLineWidthFunc = std::bind(&GlyphCalculator::calcLineWidth,
-        &mGlyphCalculator,
-        std::placeholders::_1,
-        std::placeholders::_2,
-        std::placeholders::_3);
+    mUndoList = std::make_shared<UndoList>();
+    mRedoList = std::make_shared<RedoList>();
+    mSyntaxer = std::make_shared<TextSyntaxer>();
+    // adding a new change invalidates the redo history; this is a
+    // document-level concern (the stacks are shared by all views)
+    connect(mUndoList.get(), &UndoList::addedUndo, this, [this](){
+        if (!mUndoList->insideRedo() &&
+                mUndoList->peekItem() &&
+                mUndoList->peekItem()->changeReason()!=ChangeReason::GroupBreak)
+            mRedoList->clear();
+    });
     ensureHasLine();
+    // a fresh document is born self-consistent: states are never null
+    reparseAll();
+    mContentVersion.store(1);
+}
+
+PUndoList Document::undoList() const
+{
+    return mUndoList;
+}
+
+PRedoList Document::redoList() const
+{
+    return mRedoList;
+}
+
+bool Document::modified() const
+{
+    return mModified;
+}
+
+void Document::setModified(bool value, bool skipUndo)
+{
+    if (value == mModified)
+        return;
+    mModified = value;
+    if (!skipUndo) {
+        if (value) {
+            mUndoList->clear();
+            mRedoList->clear();
+        } else {
+            mUndoList->setInitialState();
+        }
+    }
+    emit modifiedChanged();
+}
+
+PSyntaxer Document::createSyntaxerInstance() const
+{
+    QMutexLocker locker(&mMutex);
+    return mSyntaxer->createInstance();
+}
+
+ProgrammingLanguage Document::syntaxerLanguage() const
+{
+    QMutexLocker locker(&mMutex);
+    return mSyntaxer->language();
+}
+
+void Document::setSyntaxer(const PSyntaxer &syntaxer)
+{
+    Q_ASSERT(syntaxer);
+    if (!syntaxer)
+        return;
+    {
+        QMutexLocker locker(&mMutex);
+        mSyntaxer = syntaxer;
+        reparseAll();
+    }
+    emit syntaxerChanged();
+}
+
+void Document::reparseAll()
+{
+    QMutexLocker locker(&mMutex);
+    // Large documents skip the whole-document lex and the code-folding scan.
+    // Keep one shared empty syntax state so every line has a non-null state
+    // without one syntax-state object per line (the main memory amplifier).
+    int textLength = 0;
+    for (const PDocumentLine &line : mLines)
+        textLength += line->lineText().length();
+    if (mLines.size() > 300000 || textLength > 8 * 1024 * 1024) {
+        mSyntaxer->resetState();
+        PSyntaxState emptyState = mSyntaxer->getState();
+        for (int i = 0; i < mLines.size(); i++)
+            mLines[i]->setSyntaxState(emptyState);
+        mFoldStateDirty = false;
+        mReparseToLine = mLines.size();
+        emit linesReparsed(0, mLines.size());
+        return;
+    }
+    mSyntaxer->resetState();
+    for (int i = 0; i < mLines.size(); i++) {
+        mSyntaxer->setLine(i, mLines[i]->lineText(), mLines[i]->lineSeq());
+        mSyntaxer->nextToEol();
+        mLines[i]->setSyntaxState(mSyntaxer->getState());
+    }
+    // wholesale reparse: the block pairing must be rebuilt
+    mFoldStateDirty = true;
+    mReparseToLine = mLines.size();
+    emit linesReparsed(0, mLines.size());
+}
+
+// code-block pairing deltas of two syntax states: blockStarted/blockEnded
+// are properties of the line's own text and never go stale when lines
+// shift (unlike blockLevel, which is position-dependent and would
+// false-positive when a later batch merely repairs stale states). A null
+// old state means a brand-new line, which changes the pairing only if it
+// opens or closes a block itself
+static bool sameCodeBlockDeltas(const PSyntaxState &oldState, const PSyntaxState &newState)
+{
+    if (!oldState) {
+        return !(newState->blockStarted
+                 || newState->blockEnded
+                 || !newState->blockEvents.isEmpty());
+    }
+    return oldState->blockStarted == newState->blockStarted
+            && oldState->blockEnded == newState->blockEnded
+            && oldState->blockEvents == newState->blockEvents;
+}
+
+int Document::reparseLines(int startLine, int endLine, bool parseToEnd)
+{
+    QMutexLocker locker(&mMutex);
+    bool toDocumentEnd = parseToEnd && mSyntaxer->needsLineState();
+    int maxLine = toDocumentEnd ? mLines.size() : endLine;
+    startLine = std::max(0,startLine);
+    endLine = std::min(endLine, (int)mLines.size());
+    maxLine = std::min(maxLine, (int)mLines.size());
+
+    if (startLine >= maxLine) {
+        // No line remains to parse (e.g. a block delimiter was deleted at
+        // EOF). The new end of document is nevertheless a valid freeze line.
+        mReparseToLine = std::max(mReparseToLine, startLine);
+        emit linesReparsed(startLine, INT_MAX);
+        return startLine;
+    }
+
+    if (startLine == 0) {
+        mSyntaxer->resetState();
+    } else if (PSyntaxState prevState = doGetSyntaxState(startLine-1)) {
+        mSyntaxer->setState(prevState);
+    } else {
+        // the predecessor's state is unknown (e.g. content filled via the
+        // bulk-load path, which does not reparse): parse from the start
+        mSyntaxer->resetState();
+        startLine = 0;
+    }
+    int line = startLine;
+    do {
+        mSyntaxer->setLine(line, doGetLine(line), doGetLineSeq(line));
+        mSyntaxer->nextToEol();
+        PSyntaxState state = mSyntaxer->getState();
+        PSyntaxState oldState = doGetSyntaxState(line);
+        if (line >= endLine && state->equals(oldState) ) {
+            break;
+        }
+        if (!mFoldStateDirty && !sameCodeBlockDeltas(oldState, state))
+            mFoldStateDirty = true;
+        doSetSyntaxState(line, state);
+        line++;
+    } while (line < maxLine);
+    // `line` is the stabilization line. When the reparse converged there
+    // (verified equal, or reached the document end), states through it are
+    // final; when it only ran to the requested range end (parseToEnd=false
+    // without convergence), states below it are unverified.
+    bool converged = (line < maxLine) || (line == (int)mLines.size());
+    mReparseToLine = std::max(mReparseToLine, converged ? line + 1 : line);
+    emit linesReparsed(startLine, line);
+    return line;
+}
+
+bool Document::lineHasCodeBlockDelta(int line) const
+{
+    PSyntaxState state = mLines[line]->syntaxState();
+    if (!state)
+        // unknown: conservative
+        return true;
+    return state->blockStarted || state->blockEnded || !state->blockEvents.isEmpty();
+}
+
+void Document::notifyUndoRedoStateChanged()
+{
+    emit undoRedoStateChanged();
 }
 
 int Document::parenthesisLevel(int line) const
@@ -74,30 +250,6 @@ int Document::braceLevel(int line) const
         return mLines[line]->syntaxState()->braceLevel;
     } else
         return 0;
-}
-
-int Document::lineWidth(int line) const
-{
-    QMutexLocker locker(&mMutex);
-    if (line>=0 && line < mLines.size()) {
-        int width = mLines[line]->width();
-        //updateLongestLineWidth(width);
-        return width;
-    } else
-        return 0;
-}
-
-int Document::lineWidth(int line, const QString &newText) const
-{
-    QMutexLocker locker(&mMutex);
-    if (line<0 || line >= mLines.size())
-        return 0;
-    QString lineText = mLines[line]->lineText();
-    if (lineText==newText) {
-        return mLines[line]->width();
-    } else {
-        return mGlyphCalculator.stringWidth(newText,0);
-    }
 }
 
 int Document::blockLevel(int line) const
@@ -130,14 +282,12 @@ int Document::blockEnded(int line) const
         return 0;
 }
 
-int Document::maxLineWidth() const {
+QVector<BlockDelimiterEvent> Document::blockEvents(int line) const
+{
     QMutexLocker locker(&mMutex);
-    if (mIndexOfLongestLine >= 0) {
-        return mLines[mIndexOfLongestLine]->width();
-    } else if (mLines.isEmpty()) {
-        return 0;
-    } else
-        return -1;
+    if (line>=0 && line < mLines.size())
+        return mLines[line]->syntaxState()->blockEvents;
+    return {};
 }
 
 QString Document::lineBreak() const
@@ -156,34 +306,44 @@ QString Document::lineBreak() const
 PSyntaxState Document::getSyntaxState(int line) const
 {
     QMutexLocker locker(&mMutex);
-    Q_ASSERT(line>=0 && line < mLines.size());
-    // Crash Prevention
-    if (line<0 || line>=count())
+    return doGetSyntaxState(line);
+}
+
+PSyntaxState Document::doGetSyntaxState(int line) const
+{
+    // Crash Prevention (also hit by the background wrap-layout worker with a
+    // stale line index; the guard below is the intended behavior)
+    if (line<0 || line>=mLines.count())
         return std::make_shared<SyntaxState>();
-    return mLines[line]->syntaxState();
+    PSyntaxState state = mLines[line]->syntaxState();
+    if (!state)
+        // not parsed yet (e.g. freshly inserted line): hand out an empty
+        // state instead of nullptr so callers never have to null-check
+        return std::make_shared<SyntaxState>();
+    return state;
 }
 
 void Document::insertItem(int line, const QString &s)
 {
     beginUpdate();
-    PDocumentLine documentLine = std::make_shared<DocumentLine>(
-                mUpdateDocumentLineWidthFunc);
+    PDocumentLine documentLine = std::make_shared<DocumentLine>();
     documentLine->setLineText(s);
     mLines.insert(line,documentLine);
     mLineSeqIndice.insert(documentLine->lineSeq(), documentLine);
     Q_ASSERT(mLineSeqIndice.count() == mLines.count());
-    mIndexOfLongestLine = -1;
+    recordChange(DocumentChangeKind::Insert, line, 1, 0, 0, false);
     endUpdate();
 }
 
 void Document::addItem(const QString &s)
 {
     beginUpdate();
-    PDocumentLine line = std::make_shared<DocumentLine>(mUpdateDocumentLineWidthFunc);
+    PDocumentLine line = std::make_shared<DocumentLine>();
     line->setLineText(s);
     mLines.append(line);
     mLineSeqIndice.insert(line->lineSeq(), line);
     Q_ASSERT(mLineSeqIndice.count() == mLines.count());
+    recordChange(DocumentChangeKind::Insert, mLines.count()-1, 1, 0, 0, false);
     endUpdate();
 }
 
@@ -202,6 +362,11 @@ void Document::setAppendNewLineAtEOF(bool appendNewLineAtEOF)
 void Document::setSyntaxState(int line, const PSyntaxState& state)
 {
     QMutexLocker locker(&mMutex);
+    doSetSyntaxState(line, state);
+}
+
+void Document::doSetSyntaxState(int line, const PSyntaxState& state)
+{
     Q_ASSERT(line >=0 && line < mLines.count());
     // Q_ASSERT is compiled out in release builds, where an out-of-range line
     // would index past mLines and corrupt memory instead of aborting.
@@ -213,7 +378,12 @@ void Document::setSyntaxState(int line, const PSyntaxState& state)
 QString Document::getLine(int line) const
 {
     QMutexLocker locker(&mMutex);
-    if (line<0 || line>=count())
+    return doGetLine(line);
+}
+
+QString Document::doGetLine(int line) const
+{
+    if (line<0 || line>=mLines.count())
         return 0;
     return mLines[line]->lineText();
 }
@@ -221,19 +391,15 @@ QString Document::getLine(int line) const
 size_t Document::getLineSeq(int line) const
 {
     QMutexLocker locker(&mMutex);
-    if (line<0 || line>=count())
+    return doGetLineSeq(line);
+}
+
+size_t Document::doGetLineSeq(int line) const
+{
+    if (line<0 || line>=mLines.count())
         return 0;
     return mLines[line]->lineSeq();
 }
-
-// QList<int> Document::getGlyphPositions(int index)
-// {
-//     QMutexLocker locker(&mMutex);
-//     if (index<0 || index>=mLines.count()) {
-//         return QList<int>{};
-//     }
-//     return mLines[index]->glyphStartCharList();
-// }
 
 int Document::count() const
 {
@@ -274,9 +440,11 @@ void Document::setText(const QString &text)
             if (text[pos] == '\n')
                 pos++;
         }
-        mIndexOfLongestLine = -1;
     }
     ensureHasLine();
+    // the bulk-load path bypasses the edit primitives, so it reparses
+    // explicitly: after setText the document is always fully parsed
+    reparseAll();
 }
 
 void Document::setContents(const QStringList &text)
@@ -288,9 +456,11 @@ void Document::setContents(const QStringList &text)
         foreach (const QString& s,text) {
             addItem(s);
         }
-        mIndexOfLongestLine = -1;
     }
     ensureHasLine();
+    // the bulk-load path bypasses the edit primitives, so it reparses
+    // explicitly: after setContents the document is always fully parsed
+    reparseAll();
     endUpdate();
 }
 
@@ -308,19 +478,152 @@ QStringList Document::content() const
 void Document::beginUpdate()
 {
     if (mUpdateCount == 0) {
+        mFoldStateDirty = false;
+        mReparseToLine = -1;
+        mFullContentReplacement = false;
+        mChangeCoalescingBlocked = false;
         emit changing();
-        beginSetLinesWidth();
     }
     mUpdateCount++;
 }
 
 void Document::endUpdate()
 {
+    Q_ASSERT(mUpdateCount > 0);
     mUpdateCount--;
     if (mUpdateCount == 0) {
+        if (!mPendingChanges.isEmpty()) {
+            DocumentChangeSet changes;
+            changes.swap(mPendingChanges);
+            // NOTE: no "dirty implies reparsed" assert here: the convergence
+            // contract holds at the VIEW-edit level (QSynEdit edit paths
+            // always reparse within the batch; asserted in
+            // onDocumentContentChanged). Directly driven primitives may
+            // legitimately emit dirty-without-reparse batches (e.g. a lone
+            // deleteLine with parseToEnd=false).
+            emit contentChanged(changes, mFoldStateDirty, mReparseToLine, mFullContentReplacement);
+        }
         emit changed();
-        endSetLinesWidth();
+        mChangeCoalescingBlocked = false;
     }
+}
+
+bool Document::inUpdate() const
+{
+    return mUpdateCount > 0;
+}
+
+int Document::contentVersion() const
+{
+    return mContentVersion.load();
+}
+
+int Document::createChangeCheckpoint()
+{
+    QMutexLocker locker(&mMutex);
+    Q_ASSERT(inUpdate());
+    mChangeCoalescingBlocked = true;
+    return mPendingChanges.count();
+}
+
+void Document::replaceContent(const QString &text)
+{
+    QMutexLocker locker(&mMutex);
+    beginUpdate();
+    auto action = finally([this] {
+        endUpdate();
+    });
+    mFullContentReplacement = true;
+    setText(text);
+}
+
+void Document::recordChange(DocumentChangeKind kind, int line, int count,
+                            int startCh, int endCh, bool wholeLine)
+{
+    // sanity checks against the post-mutation state
+    Q_ASSERT(line >= 0);    
+#ifdef QT_DEBUG
+    switch (kind) {
+    case DocumentChangeKind::Insert:
+    case DocumentChangeKind::SetLine:
+        Q_ASSERT(count > 0 && line + count <= mLines.count());
+        break;
+    case DocumentChangeKind::Delete:
+        // after removal, line may equal count() if lines were deleted at the end
+        Q_ASSERT(count > 0 && line <= mLines.count());
+        break;
+    case DocumentChangeKind::Move:
+        // for Move, count carries the target line
+        Q_ASSERT(line < mLines.count() && count >= 0 && count < mLines.count());
+        break;
+    }
+#endif
+    // A stop line recorded by an earlier reparse in this batch is a marker
+    // into the document: later structural edits must move it, rather than
+    // leaving it on a now-unrelated line and letting max() hide the drift.
+    if (mReparseToLine >= 0) {
+        switch (kind) {
+        case DocumentChangeKind::Insert:
+            if (mReparseToLine >= line)
+                mReparseToLine += count;
+            break;
+        case DocumentChangeKind::Delete:
+            if (mReparseToLine >= line + count)
+                mReparseToLine -= count;
+            else if (mReparseToLine >= line)
+                mReparseToLine = line;
+            break;
+        case DocumentChangeKind::Move:
+            if (mReparseToLine == line) {
+                mReparseToLine = count;
+            } else if (line < count
+                       && line < mReparseToLine && mReparseToLine <= count) {
+                mReparseToLine--;
+            } else if (count < line
+                       && count <= mReparseToLine && mReparseToLine < line) {
+                mReparseToLine++;
+            }
+            break;
+        case DocumentChangeKind::SetLine:
+            break;
+        }
+    }
+    // first change of the batch: bump the content version so background
+    // wrap-layout workers notice the modification and abort early
+    if (mPendingChanges.isEmpty())
+        mContentVersion.fetch_add(1);
+    // Only same-kind, adjacent entries coalesce. No cross-kind merging or
+    // cancellation: the sequence must faithfully mirror what the primitives
+    // did, so consumers can replay it naively. A checkpoint keeps edits on
+    // opposite sides of an explicit view command in separate entries.
+    if (!mPendingChanges.isEmpty() && !mChangeCoalescingBlocked) {
+        DocumentChange &last = mPendingChanges.last();
+        if (last.kind == kind) {
+            switch (kind) {
+            case DocumentChangeKind::Insert:
+            case DocumentChangeKind::SetLine:
+                if (last.line + last.count == line) {
+                    last.count += count;
+                    last.endCh = endCh;
+                    last.wholeLine = last.wholeLine && wholeLine;
+                    return;
+                }
+                break;
+            case DocumentChangeKind::Delete:
+                if (last.line == line) {
+                    last.count += count;
+                    last.endCh = endCh;
+                    last.wholeLine = last.wholeLine && wholeLine;
+                    return;
+                }
+                break;
+            case DocumentChangeKind::Move:
+                break;
+            }
+        }
+    }
+    mChangeCoalescingBlocked = false;
+    mPendingChanges.append(DocumentChange{kind, line, count, startCh, endCh, wholeLine});
 }
 
 
@@ -328,10 +631,10 @@ int Document::addLine(const QString &s)
 {
     QMutexLocker locker(&mMutex);
     beginUpdate();
-    int Result = mLines.count();
-    insertItem(Result, s);
+    int result = mLines.count();
+    insertItem(result, s);
     endUpdate();
-    return Result;
+    return result;
 }
 
 void Document::addLines(const QStringList &strings)
@@ -345,108 +648,107 @@ void Document::addLines(const QStringList &strings)
         for (const QString& s:strings) {
             addItem(s);
         }
-        mIndexOfLongestLine = -1;
     }
 }
 
 int Document::getTextLength() const
 {
     QMutexLocker locker(&mMutex);
-    int Result = 0;
+    int result = 0;
     foreach (const PDocumentLine& line, mLines ) {
-        Result += line->glyphsCount();
+        result += line->glyphsCount();
         if (mNewlineType == NewlineType::Windows) {
-            Result += 2;
+            result += 2;
         } else {
-            Result += 1;
+            result += 1;
         }
     }
-    return Result;
+    return result;
 }
 
 void Document::clear()
 {
     QMutexLocker locker(&mMutex);
     beginUpdate();
-    internalClear();
-    ensureHasLine();
+    // keep the last line as the remaining empty line instead of
+    // deleting everything and inserting a fresh one
+    if (mLines.count() > 1)
+        deleteLines(0, mLines.count()-1, false);
+    if (!mLines[0]->lineText().isEmpty()) {
+        putLine(0, "", true);
+    } else {
+        // the kept line's state may be stale (it was parsed in its old
+        // position); reparse it so the cleared document is self-consistent
+        reparseLines(0, 1, true);
+    }
     endUpdate();
 }
 
-void Document::deleteLines(int index, int numLines)
+void Document::deleteLines(int index, int numLines, bool parseToEnd)
 {
     QMutexLocker locker(&mMutex);
     Q_ASSERT(numLines>0);
     Q_ASSERT(index >= 0 && index < mLines.count());
     beginUpdate();
-    if (mIndexOfLongestLine>=index) {
-        if (mIndexOfLongestLine <index+numLines) {
-            mIndexOfLongestLine = -1;
-        } else {
-            mIndexOfLongestLine -= numLines;
-        }
-    }
-    int LinesAfter = mLines.count() - (index + numLines);
-    if (LinesAfter < 0) {
+    int linesAfter = mLines.count() - (index + numLines);
+    if (linesAfter < 0) {
        numLines = mLines.count() - index;
     }
     for (int i=0;i<numLines;i++) {
         mLineSeqIndice.remove(mLines[index+i]->lineSeq());
+        if (!mFoldStateDirty && lineHasCodeBlockDelta(index+i))
+            mFoldStateDirty = true;
     }
     mLines.remove(index,numLines);
     Q_ASSERT(mLineSeqIndice.count() == mLines.count());
+    recordChange(DocumentChangeKind::Delete, index, numLines, 0, 0, true);
     ensureHasLine();
+    if (parseToEnd)
+        reparseLines(index, index+1, true);
     endUpdate();
 }
 
-void Document::moveLine(int from, int to)
+void Document::moveLine(int from, int to, bool parseToEnd)
 {
     QMutexLocker locker(&mMutex);
     Q_ASSERT(from >= 0 && from < mLines.count());
     Q_ASSERT(to >= 0 && to < mLines.count());
     beginUpdate();
+    if (!mFoldStateDirty && lineHasCodeBlockDelta(from))
+        mFoldStateDirty = true;
     PDocumentLine temp = mLines[from];
     mLines.remove(from);
     mLines.insert(to, temp);
+    recordChange(DocumentChangeKind::Move, from, to, 0, 0, false);
     Q_ASSERT(mLineSeqIndice.count() == mLines.count());
-    if (from<to) {
-        if (mIndexOfLongestLine == from) {
-            mIndexOfLongestLine = to;
-        } else if (from < mIndexOfLongestLine && mIndexOfLongestLine <= to) {
-            --mIndexOfLongestLine;
-        }
-    } else {
-        if (mIndexOfLongestLine == from) {
-            mIndexOfLongestLine = to;
-        } else if (to < mIndexOfLongestLine && mIndexOfLongestLine <= from) {
-            ++mIndexOfLongestLine;
-        }
-    }
+    reparseLines(std::min(from,to), std::max(from,to)+1, parseToEnd);
     endUpdate();
 }
 
-void Document::insertLine(int index, const QString &s)
+void Document::insertLine(int index, const QString &s, bool parseToEnd)
 {
     QMutexLocker locker(&mMutex);
     Q_ASSERT(index>=0 && index<=mLines.count());
     beginUpdate();
     insertItem(index, s);
+    reparseLines(index, index+1, parseToEnd);
     endUpdate();
 }
 
-void Document::deleteLine(int index)
+void Document::deleteLine(int index, bool parseToEnd)
 {
     QMutexLocker locker(&mMutex);
     Q_ASSERT(index>=0 && index<mLines.count());
     beginUpdate();
-    if (mIndexOfLongestLine == index)
-        mIndexOfLongestLine = -1;
-    else if (mIndexOfLongestLine>index)
-        mIndexOfLongestLine -= 1;
+    if (!mFoldStateDirty && lineHasCodeBlockDelta(index))
+        mFoldStateDirty = true;
     mLineSeqIndice.remove(mLines[index]->lineSeq());
     mLines.removeAt(index);
     Q_ASSERT(mLineSeqIndice.count() == mLines.count());
+    recordChange(DocumentChangeKind::Delete, index, 1, 0, 0, true);
     ensureHasLine();
+    if (parseToEnd)
+        reparseLines(index, index+1, true);
     endUpdate();
 }
 
@@ -464,39 +766,62 @@ QString Document::getTextStr() const
     return result;
 }
 
-void Document::putLine(int index, const QString &s) {
+void Document::putLine(int index, const QString &s, bool parseToEnd) {
     QMutexLocker locker(&mMutex);
     Q_ASSERT(index>=0 && index < mLines.count());
-    if (index == mLines.count()) {
-        addLine(s);
-    } else {
-        beginUpdate();
-        mLines[index]->setLineText(s);
-        if (mIndexOfLongestLine == index) {
-            // width is invalidated, so we must recalculate longest line
-            mIndexOfLongestLine = -1;
+    beginUpdate();
+    if (mLines[index]->lineText() != s) {
+        QString oldText = mLines[index]->lineText();
+        int startCh = 0;
+        while (startCh < oldText.length() && startCh < s.length()
+                && oldText[startCh] == s[startCh])
+            startCh++;
+        int oldEnd = oldText.length();
+        int newEnd = s.length();
+        while (oldEnd > startCh && newEnd > startCh
+                && oldText[oldEnd - 1] == s[newEnd - 1]) {
+            oldEnd--;
+            newEnd--;
         }
-        endUpdate();
+        bool wholeLine = !oldText.isEmpty()
+                && startCh == 0 && oldEnd == oldText.length();
+        mLines[index]->setLineText(s);
+        recordChange(DocumentChangeKind::SetLine, index, 1,
+                     startCh, oldEnd, wholeLine);
     }
+    // the reparse is NOT skipped for unchanged text: its job is not (only) to
+    // parse the new text, but to repair potentially stale syntax states from
+    // this line onward (e.g. doDeleteText deletes lines with parseToEnd=false
+    // and relies on the following setLine(..., true) to reconverge the states
+    // of the shifted lines, whose text may be unchanged)
+    reparseLines(index, index+1, parseToEnd);
+    endUpdate();
 }
 
-void Document::insertLines(int index, int numLines)
+void Document::insertLines(int index, int numLines, bool parseToEnd)
+{
+    QMutexLocker locker(&mMutex);
+    beginUpdate();
+    insertLinesDeferred(index, numLines);
+    reparseLines(index, index+numLines, parseToEnd);
+    endUpdate();
+}
+
+void Document::insertLinesDeferred(int index, int numLines)
 {
     QMutexLocker locker(&mMutex);
     Q_ASSERT(index>=0 && index<=mLines.count());
     Q_ASSERT(numLines>0);
     beginUpdate();
-    auto action = finally([this]{
-        endUpdate();
-    });
     PDocumentLine line;
     mLines.insert(index,numLines,line);
     for (int i=index;i<index+numLines;i++) {
-        mLines[i] = std::make_shared<DocumentLine>(mUpdateDocumentLineWidthFunc);
+        mLines[i] = std::make_shared<DocumentLine>();
         mLineSeqIndice.insert(mLines[i]->lineSeq(), mLines[i]);
     }
     Q_ASSERT(mLineSeqIndice.count() == mLines.count());
-    mIndexOfLongestLine = -1;
+    recordChange(DocumentChangeKind::Insert, index, numLines, 0, 0, false);
+    endUpdate();
 }
 
 bool Document::tryLoadFileByEncoding(QByteArray encodingName, QFile& file) {
@@ -554,46 +879,14 @@ void Document::loadUTF32BOMFile(QFile &file)
     this->setText(text);
 }
 
-void Document::saveUTF16File(QFile &file, TextEncoder &encoder) const
-{
-    if (!encoder.isValid())
-        return;
-    QString text=getTextStr();
-    file.write(encoder.encodeUnchecked(text));
-}
-
-void Document::saveUTF32File(QFile &file, TextEncoder &encoder) const
-{
-    if (!encoder.isValid())
-        return;
-    QString text=getTextStr();
-    file.write(encoder.encodeUnchecked(text));
-}
-
 PDocumentLine Document::findLineBySeq(size_t lineSeq) const
 {
     QMutexLocker locker(&mMutex);
     return mLineSeqIndice.value(lineSeq);
 }
 
-void Document::setTabSize(int newTabSize)
-{
-    if (tabSize()!=newTabSize) {
-        mGlyphCalculator.setTabSize(newTabSize);
-        invalidateAllLineWidth();
-    }
-}
-
-void Document::setForceMonospace(bool newForceMonospace)
-{
-    bool oldValue = forceMonospace();    // (fix): forceMonospace() returns bool, not int
-    mGlyphCalculator.setForceMonospace(newForceMonospace);
-    if (oldValue != newForceMonospace)
-        invalidateAllLineWidth();
-}
-
 #ifdef QSYNEDIT_TEST
-QList<int> Document::getGlyphStartCharListForTest(int line)
+QList<int> Document::getGlyphStartCharListForTest(int line) const
 {
     QMutexLocker locker(&mMutex);
     return mLines[line]->glyphStartCharList();;
@@ -609,6 +902,9 @@ void Document::loadFromFile(const QString& filename, const QByteArray& encoding,
     internalClear();
     auto action = finally([this]{
         ensureHasLine();
+        // the bulk-load path bypasses the edit primitives, so it reparses
+        // explicitly: after loadFromFile the document is always fully parsed
+        reparseAll();
         endUpdate();
     });
     //test for utf8 / utf 8 bom
@@ -725,17 +1021,17 @@ void Document::loadFromFile(const QString& filename, const QByteArray& encoding,
         TextDecoder decoder(realEncoding);
         text = decoder.decodeUnchecked(data);
     }
-    QString line;
+    QString lineText;
     internalClear();
-    while (textStream.readLineInto(&line)) {
-        if (line.endsWith("\r\n")) {
-            line.remove(line.length()-2,2);
-        } else if (line.endsWith("\r")) {
-            line.remove(line.length()-1,1);
-        } else if (line.endsWith("\n")){
-            line.remove(line.length()-1,1);
+    while (textStream.readLineInto(&lineText)) {
+        if (lineText.endsWith("\r\n")) {
+            lineText.remove(lineText.length()-2,2);
+        } else if (lineText.endsWith("\r")) {
+            lineText.remove(lineText.length()-1,1);
+        } else if (lineText.endsWith("\n")){
+            lineText.remove(lineText.length()-1,1);
         }
-        addItem(line);
+        addItem(lineText);
     }
 }
 
@@ -749,10 +1045,10 @@ void Document::saveToFile(QFile &file, const QByteArray& encoding, QByteArray& r
     realEncoding = encoding;
     QString codecName = realEncoding;
     if (realEncoding == ENCODING_UTF16_BOM || realEncoding == ENCODING_UTF16) {
-        encoder = TextEncoder::encoderForUtf16();
+        encoder = TextEncoder::encoderForUtf16LE();
         codecName = ENCODING_UTF16;
     } else if (realEncoding == ENCODING_UTF32_BOM || realEncoding == ENCODING_UTF32) {
-        encoder = TextEncoder::encoderForUtf32();
+        encoder = TextEncoder::encoderForUtf32LE();
         codecName = ENCODING_UTF32;
     } else if (realEncoding == ENCODING_UTF8_BOM) {
         encoder = TextEncoder::encoderForUtf8();
@@ -770,13 +1066,11 @@ void Document::saveToFile(QFile &file, const QByteArray& encoding, QByteArray& r
         throw FileError(tr("Can't open file '%1' for save!").arg(file.fileName()));
     if (mLines.isEmpty())
         return;
-    if (realEncoding == ENCODING_UTF16) {
-        saveUTF16File(file, encoder.value());
-        return;
-    } else if (realEncoding == ENCODING_UTF32) {
-        saveUTF32File(file, encoder.value());
-        return;
-    } if (realEncoding == ENCODING_UTF8_BOM) {
+    if (realEncoding == ENCODING_UTF16_BOM) {
+        file.write("\xFF\xFE", 2);
+    } else if (realEncoding == ENCODING_UTF32_BOM) {
+        file.write("\xFF\xFE\x00\x00", 4);
+    } else if (realEncoding == ENCODING_UTF8_BOM) {
         file.putChar(0xEF);
         file.putChar(0xBB);
         file.putChar(0xBF);
@@ -833,81 +1127,6 @@ int Document::charToGlyphStartChar(int line, int charPos) const
     return mLines[line]->glyphStartChar(glyphIdx);
 }
 
-// int Document::columnToGlyphStartColumn(int line, int charPos)
-// {
-//     QMutexLocker locker(&mMutex);
-//     QList<int> glyphColumnsList = mLines[line]->glyphColumnsList();
-//     int glyphIdx = columnToGlyphIndex(glyphColumnsList, charPos);
-//     return mLines[line]->glyphStartColumn(glyphIdx);
-// }
-
-QList<int> calcGlyphStartCharList(const QString &text)
-{
-    QList<int> glyphStartCharList;
-    //parse mGlyphs
-    int i=0;
-    bool consecutive = false;
-    while (i<text.length()) {
-        QChar ch = text[i];
-        if (ch.isHighSurrogate() && i+1<text.length() && QChar::isLowSurrogate(text[i+1].unicode())) {
-            //character that larger than 0xffff
-            uint ucs4 = QChar::surrogateToUcs4(ch, text[i+1]);
-            if (QChar::combiningClass(ucs4)!=0 && !glyphStartCharList.isEmpty()) {
-                //a Combining character
-            } else if (ucs4>=0xE0100 && ucs4 <= 0xE01EF) {
-                //variation selector
-            } else if (ucs4>=0x1F3FB && ucs4 <= 0x1F3FF) {
-                //Emoji modifiers for skin tone
-            } else if (!consecutive) {
-                glyphStartCharList.append(i);
-                if (ucs4>=0x1F1E6 && ucs4<=0x1F1FF) // National Flags emoji
-                    consecutive = true;
-                else
-                    consecutive = false;
-            } else {
-                consecutive = false;
-            }
-            i+=2;
-            continue;
-        } else if (ch.unicode() == 0x200D || ch.unicode() == 0x200C ) {
-            //ZWJ && ZWNJ
-            consecutive = true;
-        } else if (ch.combiningClass()!=0 && !glyphStartCharList.isEmpty()) {
-            //a Combining character
-        } else if (ch.unicode()>=0xFE00 && ch.unicode()<=0xFE0F) {
-            //variation selector
-        } else {
-            //qDebug("%x %d", ch.unicode(), ch.combiningClass());
-            if (!consecutive)
-                glyphStartCharList.append(i);
-            consecutive = false;
-        }
-        i++;
-    }
-    //qDebug()<<text<<glyphStartCharList;
-    // if (text=="...}")
-    //     qDebug()<<"where it comes?";
-    if (!text.isEmpty() && glyphStartCharList.isEmpty())
-        glyphStartCharList.append(0);
-    return glyphStartCharList;
-}
-
-int GlyphCalculator::stringWidth(const QString &str, int left) const
-{
-    QList<int> glyphStartCharList = calcGlyphStartCharList(str);
-    int right;
-    calcGlyphPositionList(str, glyphStartCharList, left, right);
-    return right - left;
-}
-
-int GlyphCalculator::stringWidth(const QString &str, int left, const QFontMetrics &fontMetrics)
-{
-    QList<int> glyphStartCharList = calcGlyphStartCharList(str);
-    int right;
-    calcGlyphPositionList(str, glyphStartCharList, fontMetrics, left, right);
-    return right - left;
-}
-
 int Document::glyphCount(int line) const
 {
     QMutexLocker locker(&mMutex);
@@ -948,26 +1167,6 @@ int Document::glyphLength(int line, int glyphIdx) const
     return mLines[line]->glyphLength(glyphIdx);
 }
 
-int Document::glyphStartPostion(int line, int glyphIdx) const
-{
-    QMutexLocker locker(&mMutex);
-    Q_ASSERT(line>=0 && line<count());
-    // Crash Prevention
-    if (line<0 || line>=count())
-        return 0;
-    return mLines[line]->glyphStartPosition(glyphIdx);
-}
-
-int Document::glyphWidth(int line, int glyphIdx) const
-{
-    QMutexLocker locker(&mMutex);
-    Q_ASSERT(line>=0 && line<count());
-    // Crash Prevention
-    if (line<0 || line>=count())
-        return 0;
-    return mLines[line]->glyphWidth(glyphIdx);
-}
-
 int Document::charToGlyphIndex(int line, int charIdx) const
 {
     QMutexLocker locker(&mMutex);
@@ -984,138 +1183,15 @@ int Document::charToGlyphIndex(const QString& str, const QList<int> &glyphStartC
     return searchForSegmentIdx(glyphStartCharList, str.length(), charIdx);
 }
 
-QList<int> GlyphCalculator::calcGlyphPositionList(const QString &lineText, const QList<int> &glyphStartCharList, const QFontMetrics &fontMetrics, int left, int &right) const
-{
-    right = std::max(0,left);
-    int start,end;
-    QList<int> glyphPostionList;
-    for (int i=0;i<glyphStartCharList.length();i++) {
-        start = glyphStartCharList[i];
-        if (i+1<glyphStartCharList.length()) {
-            end = glyphStartCharList[i+1];
-        } else {
-            end = lineText.length();
-        }
-        QString glyph = lineText.mid(start,end-start);
-        int gWidth = glyphWidth(glyph, right, fontMetrics, mForceMonospace);
-        glyphPostionList.append(right);
-        right += gWidth;
-    }
-    return glyphPostionList;
-}
-
-int Document::xposToGlyphIndex(int line, int xpos) const
-{
-    QMutexLocker locker(&mMutex);
-    if (line<0 || line>=count())
-        return 0;
-    QList<int> glyphPositionList = mLines[line]->glyphStartPositionList();
-    return xposToGlyphIndex(mLines[line]->width(), glyphPositionList, xpos);
-}
-
-int Document::xposToGlyphIndex(int strWidth, const QList<int> &glyphPositionList, int xpos) const
-{
-    return searchForSegmentIdx(glyphPositionList,strWidth,xpos);
-}
-
-int Document::charToGlyphStartPosition(int line, int charPos) const
-{
-    QMutexLocker locker(&mMutex);
-    if (line<0 || line>=count())
-        return 0;
-    QList<int> glyphStartCharList = mLines[line]->glyphStartCharList();
-    int glyphIdx = charToGlyphIndex(mLines[line]->lineText(), glyphStartCharList, charPos);
-    return mLines[line]->glyphStartPosition(glyphIdx);
-}
-
-int Document::xposToGlyphStartChar(int line, int xpos) const
-{
-    QMutexLocker locker(&mMutex);
-    if (line<0 || line>=count())
-        return 0;
-    QList<int> glyphPositionList = mLines[line]->glyphStartPositionList();
-    int glyphIdx = xposToGlyphIndex(mLines[line]->width(), glyphPositionList, xpos);
-    return mLines[line]->glyphStartChar(glyphIdx);
-}
-
-int Document::charToGlyphStartPosition(int line, const QString newStr, int charPos) const
-{
-    QMutexLocker locker(&mMutex);
-    if (line>=0 && line<count() && mLines[line]->lineText() == newStr) {
-        return charToGlyphStartPosition(line,charPos);
-    } else {
-        QList<int> glyphStartCharList = calcGlyphStartCharList(newStr);
-        int glyphIdx = charToGlyphIndex(newStr, glyphStartCharList, charPos);
-        int width;
-        QList<int> glyphStartPositionList = mGlyphCalculator.calcGlyphPositionList(newStr, width);
-        if (glyphIdx<glyphStartCharList.length())
-            return glyphStartPositionList[glyphIdx];
-        else
-            return width;
-    }
-}
-
-int Document::xposToGlyphStartChar(int line, const QString newStr, int xpos) const
-{
-    QMutexLocker locker(&mMutex);
-    if (line<0 || line>=count())
-        return 0;
-    QList<int> glyphPositionList;
-    int width;
-    if (mLines[line]->lineText() == newStr) {
-        glyphPositionList = mLines[line]->glyphStartPositionList();
-        width = mLines[line]->width();
-    } else {
-        glyphPositionList = mGlyphCalculator.calcGlyphPositionList(mLines[line]->lineText(), width);
-    }
-    int glyphIdx = xposToGlyphIndex(width, glyphPositionList, xpos);
-    return mLines[line]->glyphStartChar(glyphIdx);
-}
-
-// int Document::charToColumn(int line, int charPos)
-// {
-//     QMutexLocker locker(&mMutex);
-//     QList<int> glyphPositions = mLines[line]->glyphPositions();
-
-// }
-
-// int Document::charToColumn(const QString &lineText, int charPos) const
-// {
-//     QMutexLocker locker(&mMutex);
-//     QList<int> glyphPositions = calcGlyphPositions(lineText);
-//     return charToColumn(lineText, glyphPositions, charPos);
-// }
-
-// int Document::charToColumn(const QString &lineText, const QList<int> &glyphPositions, int charPos) const
-// {
-//     Q_ASSERT(charPos<lineText.length() && charPos>=0);
-//     int glyphIdx;
-//     for (glyphIdx=0;glyphIdx<glyphPositions.length();glyphIdx++) {
-//         if (charPos<glyphPositions[glyphIdx])
-//             break;
-//     }
-//     int cols=0;
-// }
-
-// int Document::columnToChar(const QString &lineText, int column) const
-// {
-//     QList<int> glyphPositions = calcGlyphPositions(lineText);
-//     return columnToChar(lineText, glyphPositions, column);
-// }
-
-// int Document::columnToChar(const QString &lineText, const QList<int> &glyphPositions, int column) const
-// {
-
-// }
-
-
 void Document::internalClear()
 {
     Q_ASSERT(mLines.count() == mLineSeqIndice.count());
     beginUpdate();
+    int oldCount = mLines.count();
     mLines.clear();
     mLineSeqIndice.clear();
-    mIndexOfLongestLine = -1;
+    if (oldCount > 0)
+        recordChange(DocumentChangeKind::Delete, 0, oldCount, 0, 0, true);
     endUpdate();
 }
 
@@ -1125,107 +1201,20 @@ void Document::ensureHasLine()
         insertItem(0,"");
 }
 
-bool Document::lineWidthValid(int line)
-{
-    if (line<0 || line>=mLines.count())
-        return false;
-    return mLines[line]->mWidth>=0 && !mLines[line]->mIsTempWidth;
-}
-
-void Document::beginSetLinesWidth()
-{
-    if (mSetLineWidthLockCount == 0) {
-        mMaxLineChangedInSetLinesWidth = false;
-    }
-    mSetLineWidthLockCount++;
-}
-
-void Document::endSetLinesWidth()
-{
-    mSetLineWidthLockCount--;
-    if (mSetLineWidthLockCount == 0) {
-        if (mMaxLineChangedInSetLinesWidth)
-            updateMaxLineWidthAndNotify();
-    }
-}
-
-void Document::setLineWidth(int line, int newWidth, const QList<int> &glyphStartPositionList)
+QList<int> Document::getGlyphStartCharList(int line, const QString &lineText) const
 {
     QMutexLocker locker(&mMutex);
-    if (line<0 || line>=count())
-        return ;
-    int oldWidth = mLines[line]->mWidth;
-    // qDebug()<<line<<oldWidth<<newWidth;
-    mLines[line]->mWidth = newWidth;
-    mLines[line]->mIsTempWidth = false;
-    mLines[line]->mGlyphStartPositionList = glyphStartPositionList;
-    if (mIndexOfLongestLine<0) {
-        mIndexOfLongestLine = line;
-        updateMaxLineWidthChanged();
-    } else if (mIndexOfLongestLine == line) {
-        if (oldWidth > newWidth) {
-            mIndexOfLongestLine = -1;
-            updateMaxLineWidthChanged();
-        } else if (oldWidth < newWidth) {
-            updateMaxLineWidthChanged();
-        }
-    } else if (mLines[mIndexOfLongestLine]->mWidth < newWidth) {
-        mIndexOfLongestLine = line;
-        updateMaxLineWidthChanged();
-    }
-    Q_ASSERT(mLines[line]->mGlyphStartPositionList.length() == mLines[line]->mGlyphStartCharList.length());
-}
-
-void Document::updateMaxLineWidthChanged()
-{
-    if (mSetLineWidthLockCount>0) {
-        mMaxLineChangedInSetLinesWidth = true;
-    } else {
-        //updateMaxLineWidthAndNotify();
-        emit maxLineWidthChanged();
-    }
-}
-
-void Document::updateMaxLineWidthAndNotify()
-{
-    int MaxLen = -1;
-    mIndexOfLongestLine = -1;
-    if (mLines.count() > 0 ) {
-        for (int i=0;i<mLines.size();i++) {
-            int len = mLines[i]->mWidth;
-            if (len > MaxLen) {
-                MaxLen = len;
-                mIndexOfLongestLine = i;
-            }
-        }
-    }
-    if (mIndexOfLongestLine>=0)
-        emit maxLineWidthChanged();
-}
-
-QList<int> GlyphCalculator::calcGlyphPositionList(const QString &lineText, int &width) const
-{
-    QList<int> glyphStartCharList = calcGlyphStartCharList(lineText);
-    return calcGlyphPositionList(lineText,glyphStartCharList,0,width);
-}
-
-QList<int> Document::getGlyphStartCharList(int line, const QString &lineText)
-{
     if (line<0 || line>=count() || mLines[line]->lineText()!=lineText)
         return calcGlyphStartCharList(lineText);
     return mLines[line]->glyphStartCharList();
 }
 
-QList<int> Document::getGlyphStartCharList(int line)
+QList<int> Document::getGlyphStartCharList(int line) const
 {
+    QMutexLocker locker(&mMutex);
     if (line<0 || line>=count())
         return QList<int>();
     return mLines[line]->glyphStartCharList();
-}
-
-QList<int> Document::getGlyphStartPositionList(int line)
-{
-    return mLines[line]->glyphStartPositionList();
 }
 
 NewlineType Document::getNewlineType() const
@@ -1246,32 +1235,11 @@ bool Document::empty() const
     return mLines.count()==1 && mLines[0]->lineText().length()==0;
 }
 
-void Document::invalidateAllLineWidth()
-{
-    QMutexLocker locker(&mMutex);
-    for (PDocumentLine& line:mLines) {
-        line->invalidateWidth();
-    }
-    mIndexOfLongestLine = -1;
-}
-
-void Document::invalidateAllNonTempLineWidth()
-{
-    QMutexLocker locker(&mMutex);
-    for (PDocumentLine& line:mLines) {
-        if (!line->mIsTempWidth)
-            line->mIsTempWidth = true;
-    }
-}
-
 //Reserve 0
 size_t DocumentLine::seqCounter = 1;
 
-DocumentLine::DocumentLine(DocumentLine::UpdateWidthFunc updateWidthFunc):
+DocumentLine::DocumentLine():
     mSyntaxState{},
-    mWidth{-1},
-    mIsTempWidth{true},
-    mUpdateWidthFunc{updateWidthFunc},
     mLineSeq{seqCounter++}
 {
 
@@ -1289,50 +1257,10 @@ QString DocumentLine::glyph(int i) const
    return mLineText.mid(glyphStartChar(i),glyphLength(i));
 }
 
-int DocumentLine::glyphStartPosition(int i)
-{
-    if (i<0)
-       return 0;
-    if (mWidth<0)
-        updateWidth();
-    if (i>=mGlyphStartPositionList.length())
-       return mWidth;
-    return mGlyphStartPositionList[i];
-}
-
-int DocumentLine::glyphWidth(int i)
-{
-    if (mWidth <0)
-        updateWidth();
-    return calcSegmentInterval(mGlyphStartPositionList, mWidth, i);
-}
-
-int DocumentLine::width()
-{
-    if(mWidth<0)
-        updateWidth();
-    return mWidth;
-}
-
 void DocumentLine::setLineText(const QString &newLineText)
 {
     mLineText = newLineText;
     mGlyphStartCharList = calcGlyphStartCharList(newLineText);
-    invalidateWidth();
-}
-
-void DocumentLine::updateWidth()
-{
-    Q_ASSERT(mUpdateWidthFunc!=nullptr);
-    mGlyphStartPositionList = mUpdateWidthFunc(mLineText, mGlyphStartCharList, mWidth);
-//    qDebug()<<"Update Width"<<mLineText<<mWidth<<mGlyphPositionList;
-}
-
-const QList<int> &DocumentLine::glyphStartPositionList()
-{
-    if(mWidth<0)
-        updateWidth();
-    return mGlyphStartPositionList;
 }
 
 int DocumentLine::glyphStartChar(int i) const
@@ -1351,7 +1279,6 @@ UndoList::UndoList():QObject()
 
     mBlockChangeNumber=0;
     mBlockLock=0;
-    mFullUndoImposible=false;
     mLastPoppedItemChangeNumber=0;
     mInitialChangeNumber = 0;
     mLastRestoredItemChangeNumber=0;
@@ -1361,16 +1288,26 @@ PUndoItem UndoList::addChange(ChangeReason reason, const CharPos &startPos,
                                 const CharPos &endPos, const QStringList& changeText,
                                 SelectionMode selMode)
 {
+    // every change is recorded inside a beginBlock/endBlock pair; the
+    // addedUndo signal is emitted once per non-empty block by endBlock
     Q_ASSERT(inBlock());
     PUndoItem  newItem = std::make_shared<UndoItem>(
                 reason,
                 selMode,startPos,endPos,changeText,
                 mBlockChangeNumber);
     mItems.append(newItem);
+    return newItem;
+}
 
-    if (reason!=ChangeReason::GroupBreak && !inBlock()) {
-        emit addedUndo();
-    }
+PUndoItem UndoList::addColumnDeleteChange(const CharPos &startPos, const CharPos &endPos,
+                                          const QStringList &changeText,
+                                          const QList<int> &perLineLeftChars)
+{
+    Q_ASSERT(inBlock());
+    PUndoItem newItem = std::make_shared<ColumnDeleteUndoItem>(
+                SelectionMode::Column, startPos, endPos, changeText,
+                mBlockChangeNumber, perLineLeftChars);
+    mItems.append(newItem);
     return newItem;
 }
 
@@ -1427,7 +1364,6 @@ void UndoList::beginBlock(const CharPos &caret, const CharPos &selBegin, const C
 void UndoList::clear()
 {
     mItems.clear();
-    mFullUndoImposible = false;
     mInitialChangeNumber=0;
     mLastPoppedItemChangeNumber=0;
     mLastRestoredItemChangeNumber=0;
@@ -1573,11 +1509,6 @@ void UndoList::setInsideRedo(bool insideRedo)
     mInsideRedo = insideRedo;
 }
 
-bool UndoList::fullUndoImposible() const
-{
-    return mFullUndoImposible;
-}
-
 SelectionMode UndoItem::changeSelMode() const
 {
     return mChangeSelMode;
@@ -1617,6 +1548,23 @@ UndoItem::UndoItem(ChangeReason reason, SelectionMode selMode,
     foreach (const QString& s, text) {
         length+=s.length();
     }
+}
+
+UndoItem::~UndoItem()
+{
+}
+
+ColumnDeleteUndoItem::ColumnDeleteUndoItem(SelectionMode selMode, CharPos startPos, CharPos endPos,
+                                           const QStringList &text, int number,
+                                           const QList<int> &perLineLeftChars):
+    UndoItem(ChangeReason::ColumnDelete, selMode, startPos, endPos, text, number),
+    mPerLineLeftChars(perLineLeftChars)
+{
+}
+
+QList<int> ColumnDeleteUndoItem::perLineLeftChars() const
+{
+    return mPerLineLeftChars;
 }
 
 ChangeReason UndoItem::changeReason() const
@@ -1731,128 +1679,9 @@ BinaryFileError::BinaryFileError(const QString& reason):
 
 }
 
-QSYNEDIT_NOINLINE int searchForSegmentIdx(const QList<int> &segList, int maxVal, int value)
+CaretAndSelectionInfo::CaretAndSelectionInfo(const CharPos &newCaret, const CharPos &newSelBegin, const CharPos &newSelEnd, SelectionMode newSelMode)
+    : caret{newCaret}, selBegin{newSelBegin}, selEnd{newSelEnd}, selMode{newSelMode}
 {
-    if (value<0)
-        return 0;
-    if (value>=maxVal)
-        return segList.length();
-    int start = 0;
-    int end = segList.length()-1;
-    while ( start<=end ) {
-        int mid = (start+end) / 2;
-        if (segList[mid]==value) {
-            //skip zero length segs
-            while(mid+1<segList.length() && segList[mid+1]==value)
-                mid++;
-            return mid;
-        } else if (segList[mid]>value) {
-            end = mid-1;
-        } else if (mid+1>=segList.length() || segList[mid+1]>value ) {
-            return mid;
-        } else {
-            start = mid+1;
-        }
-    }
-    //Not found, should not happen
-    Q_ASSERT(false);
-    return -1;
-}
-
-int GlyphCalculator::updateGlyphStartPositionList(
-        const QString &lineText,
-        const QList<int> &glyphStartCharList, int startChar, int endChar,
-        const QFontMetrics &fontMetrics,
-        QList<int> &glyphStartPositionList, int left, int &right, int &startGlyph, int &endGlyph) const
-{
-    right = std::max(0,left);
-    startGlyph = searchForSegmentIdx(glyphStartCharList,lineText.length(),startChar);
-    endGlyph = searchForSegmentIdx(glyphStartCharList,lineText.length(),endChar);
-    for (int i=startGlyph;i<endGlyph;i++) {
-        int start = glyphStartCharList[i];
-        int end;
-        if (i+1<glyphStartCharList.length()) {
-            end = glyphStartCharList[i+1];
-        } else {
-            end = lineText.length();
-        }
-        QString glyph = lineText.mid(start,end-start);
-        int gWidth = glyphWidth(glyph, right, fontMetrics, mForceMonospace);
-        glyphStartPositionList[i] = right;
-        right += gWidth;
-    }
-    if (endGlyph<glyphStartPositionList.length())
-        glyphStartPositionList[endGlyph] = right;
-    return right-left;
-}
-
-int GlyphCalculator::glyphWidth(const QString &glyph, int left, const QFontMetrics &fontMetrics, bool forceMonospace) const
-{
-    int glyphWidth;
-    if (glyph.length()==0)
-        return 0;
-    QChar ch = glyph[0];
-    if (ch == '\t') {
-        glyphWidth = tabWidth() - left % tabWidth();
-    } else {
-        glyphWidth = fontMetrics.horizontalAdvance(glyph);
-        //qDebug()<<glyph<<glyphCols<<width<<mCharWidth;
-    }
-    if (forceMonospace) {
-        int cols = std::ceil(glyphWidth / (double)mCharWidth);
-        glyphWidth = cols * mCharWidth;
-    }
-    return glyphWidth;
-}
-
-void expandGlyphStartCharList(const QString &strAdded, int oldStrLen, QList<int> &glyphStartCharList)
-{
-    QList<int> addedList = calcGlyphStartCharList(strAdded);
-    for (int i=0;i<addedList.length();i++) {
-        glyphStartCharList.append(addedList[i]+oldStrLen);
-    }
-}
-
-int calcSegmentInterval(const QList<int> &segList, int maxVal, int idx)
-{
-    if (idx<0 || idx>=segList.length())
-        return 0;
-    if (idx == segList.length()-1)
-        return maxVal - segList[idx];
-    return segList[idx+1]-segList[idx];
-}
-
-int segmentIntervalStart(const QList<int> &segList, int maxVal, int idx)
-{
-    if (idx<0)
-        return 0;
-    if (idx>=segList.length())
-        return maxVal;
-    return segList[idx];
-}
-
-GlyphCalculator::GlyphCalculator(const QFont &font):
-    mFontMetrics{font},
-    mTabSize{4},
-    mForceMonospace{false}
-{
-    mCharWidth =  mFontMetrics.horizontalAdvance("M");
-    mSpaceWidth = mFontMetrics.horizontalAdvance(" ");
-}
-
-void GlyphCalculator::setFont(const QFont &newFont)
-{
-    mFontMetrics = QFontMetrics(newFont);
-    mCharWidth =  mFontMetrics.horizontalAdvance("M");
-    mSpaceWidth = mFontMetrics.horizontalAdvance(" ");
-}
-
-CaretAndSelectionInfo::CaretAndSelectionInfo(const CharPos &caret, const CharPos &selBegin, const CharPos &selEnd, SelectionMode selMode)
-{
-    this->caret=caret;
-    this->selBegin=selBegin;
-    this->selEnd=selEnd;
-    this->selMode = selMode;
 }
 
 }

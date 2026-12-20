@@ -19,13 +19,11 @@
 
 #include <QAbstractItemModel>
 #include "../parser/cppparser.h"
-#include "../projectoptions.h"
 
-struct ClassBrowserNode {
+struct ClassBrowserNode : public std::enable_shared_from_this<ClassBrowserNode> {
     ClassBrowserNode* parent;
     PStatement statement;
     QVector<ClassBrowserNode *> children;
-//    bool childrenFetched;
 };
 
 using PClassBrowserNode = std::shared_ptr<ClassBrowserNode>;
@@ -48,7 +46,7 @@ public:
 //    void fetchMore(const QModelIndex &parent) override;
 //    bool canFetchMore(const QModelIndex &parent) const override;
     QVariant data(const QModelIndex &index, int role) const override;
-    const PCppParser &parser() const;
+    PCppParser parser() const;
     void setParser(const PCppParser &newCppParser);
     void clear();
     const QString &currentFile() const;
@@ -59,10 +57,9 @@ public:
     const std::shared_ptr<QHash<StatementKind, std::shared_ptr<ColorSchemeItem> > > &colors() const;
     void setColors(const std::shared_ptr<QHash<StatementKind, std::shared_ptr<ColorSchemeItem> > > &newColors);
 
-    ProjectClassBrowserType classBrowserType() const;
-    void setClassBrowserType(ProjectClassBrowserType newClassBrowserType);
-
     QModelIndex modelIndexForStatement(const QString& key) const;
+    QModelIndex modelIndexForStatement(const PStatement& statement) const;
+    QString generateStatementKey(const PStatement& statement) const;
 signals:
     void refreshStarted();
     void refreshEnd();
@@ -70,26 +67,26 @@ public slots:
     void fillStatements();
 private:
     PClassBrowserNode addChild(ClassBrowserNode* node, const PStatement& statement);
-    void addMembers();
+    void removeNode(ClassBrowserNode *node);
+    void doFillStatements(const PCppParser &parser);
+    void buildStatementTree(const PCppParser &parser);
     void sortNode(ClassBrowserNode * node);
-    void filterChildren(ClassBrowserNode * node, const StatementMap& statements);
-    PStatement createDummy(const PStatement& statement);
-    ClassBrowserNode* getParentNode(const PStatement &parentStatement, int depth);
-    bool isScopeStatement(const PStatement& statement);
+    void updateChildren(ClassBrowserNode *node, const StatementList& statements,
+                        const PCppParser &parser);
+    bool shouldShowStatement(ClassBrowserNode *node, const PStatement &statement) const;
+    QModelIndex indexForNode(ClassBrowserNode *node) const;
 private:
     ClassBrowserNode * mRoot;
-    QHash<QString,PStatement> mDummyStatements;
-    QHash<QString,PClassBrowserNode> mScopeNodes;
     QHash<QString,PClassBrowserNode> mNodeIndex;
-    QSet<Statement*> mProcessedStatements;
+    QSet<PStatement> mTopLevelStatements;
+    QSet<PStatement> mNestedStatements;
     QVector<PClassBrowserNode> mNodes;
-    PCppParser mParser;
+    std::weak_ptr<CppParser> mParser;
     bool mUpdating;
     int mUpdateCount;
     mutable QRecursiveMutex mMutex;
     QString mCurrentFile;
     std::shared_ptr<QHash<StatementKind, std::shared_ptr<ColorSchemeItem> > > mColors;
-    ProjectClassBrowserType mClassBrowserType;
 
 };
 

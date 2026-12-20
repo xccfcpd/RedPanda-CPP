@@ -27,21 +27,7 @@
         </property>
        </widget>
       </item>
-      <item>
-       <widget class="QCheckBox" name="chkClearWhenEditorHidden">
-        <property name="text">
-         <string>Auto clear parsed symbols when editor hidden</string>
-        </property>
-       </widget>
-      </item>
      </layout>
-    </widget>
-   </item>
-   <item>
-    <widget class="QCheckBox" name="chkFileOnlyParseOnce">
-     <property name="text">
-      <string>Included files only parse once</string>
-     </property>
     </widget>
    </item>
    <item>

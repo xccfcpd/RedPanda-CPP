@@ -186,6 +186,76 @@ void TestCppSyntaxer::test_string_literal3()
                                  }));
 }
 
+void TestCppSyntaxer::test_escape_sequence_tokens()
+{
+    TokenInfoList tokens = parseLine(&mSyntaxer, "\"a\\\\b\"");
+    QStringList texts;
+    for (const PTokenInfo &token : tokens)
+        texts.append(token->token);
+    QCOMPARE(texts, QStringList({"\"", "a", "\\\\", "b", "\""}));
+}
+
+void TestCppSyntaxer::test_string_space_and_escape_states()
+{
+    TokenInfoList tokens = parseLine(&mSyntaxer, "\"a b\tc\\n\\\"d\"");
+    QCOMPARE(tokens.count(), 10);
+    QStringList texts;
+    for (const PTokenInfo &token : tokens)
+        texts.append(token->token);
+    QCOMPARE(texts, QStringList({"\"", "a", " ", "b", "\t", "c", "\\n", "\\\"", "d", "\""}));
+    for (int i = 0; i < 9; ++i)
+        QVERIFY(mSyntaxer.isStringNotFinished(tokens[i]->state));
+    QVERIFY(!mSyntaxer.isStringNotFinished(tokens[9]->state));
+    QCOMPARE(tokens[2]->attribute, mSyntaxer.whitespaceAttribute());
+    QCOMPARE(tokens[4]->attribute, mSyntaxer.whitespaceAttribute());
+    QCOMPARE(tokens[2]->type, QSynedit::TokenType::Space);
+    QCOMPARE(tokens[4]->type, QSynedit::TokenType::Space);
+    QCOMPARE(tokens[6]->attribute, mSyntaxer.stringEscapeSequenceAttribute());
+    QCOMPARE(tokens[7]->attribute, mSyntaxer.stringEscapeSequenceAttribute());
+    QCOMPARE(tokens[6]->type, QSynedit::TokenType::String);
+    QCOMPARE(tokens[7]->type, QSynedit::TokenType::String);
+}
+
+void TestCppSyntaxer::test_format_specifier_tokens()
+{
+    TokenInfoList tokens = parseLine(
+            &mSyntaxer, "\"%d|%s|%3.2f|%03d|%#x|%zu|%2$s|%.*f|%I64d|% d|%%\";");
+    QStringList formats = filterTokens({tokens}, mSyntaxer.stringFormatSpecifierAttribute());
+    QCOMPARE(formats, QStringList({"%d", "%s", "%3.2f", "%03d", "%#x", "%zu",
+                                   "%2$s", "%.*f", "%I64d", "% d", "%%"}));
+    QVERIFY(mSyntaxer.stringFormatSpecifierAttribute() != mSyntaxer.stringAttribute());
+    QVERIFY(mSyntaxer.stringFormatSpecifierAttribute() != mSyntaxer.stringEscapeSequenceAttribute());
+    QVERIFY(mSyntaxer.stringFormatSpecifierAttribute() != mSyntaxer.numberAttribute());
+    for (const PTokenInfo &token : tokens) {
+        if (token->attribute == mSyntaxer.stringFormatSpecifierAttribute()) {
+            QCOMPARE(token->type, QSynedit::TokenType::String);
+            QVERIFY(mSyntaxer.isStringNotFinished(token->state));
+        }
+    }
+    QVERIFY(!mSyntaxer.isStringNotFinished(tokens[tokens.count() - 2]->state));
+
+    QList<TokenInfoList> multiline = parseLines(&mSyntaxer, {"\"first %d\\", "second %s\""});
+    QCOMPARE(filterTokens(multiline, mSyntaxer.stringFormatSpecifierAttribute()),
+             QStringList({"%d", "%s"}));
+    for (const TokenInfoList &line : multiline) {
+        for (const PTokenInfo &token : line) {
+            if (token->attribute == mSyntaxer.stringFormatSpecifierAttribute())
+                QVERIFY(mSyntaxer.isStringNotFinished(token->state));
+        }
+    }
+}
+
+void TestCppSyntaxer::test_format_specifier_invalid_tokens()
+{
+    for (const QString &lineText : {
+             "\"100% ready|%q|%|%*$d|%.*$f\"", "R\"raw(%d)raw\"", "'%'",
+             "int value = a % d;"}) {
+        TokenInfoList tokens = parseLine(&mSyntaxer, lineText);
+        QVERIFY2(filterTokens({tokens}, mSyntaxer.stringFormatSpecifierAttribute()).isEmpty(),
+                 qPrintable(lineText));
+    }
+}
+
 void TestCppSyntaxer::test_rawstring_literal1()
 {
     //multiline
@@ -437,4 +507,122 @@ void TestCppSyntaxer::test_ansi_c_comments()
                                      ";",
                                      "*/"
                                  }));
+}
+
+void TestCppSyntaxer::test_block_comment_fold_events()
+{
+    const QStringList text{
+        "/* first",
+        "*/ int value; /* second",
+        "continued",
+        "*/",
+        "#define VALUE 1 /* directive",
+        "continued",
+        "*/",
+        "/* single */"
+    };
+    QList<TokenInfoList> lines = parseLines(&mSyntaxer, text);
+    const auto commentEvent = [](int ch, bool started) {
+        return QSynedit::BlockDelimiterEvent{
+            ch, started, QSynedit::CodeBlockKind::Comment};
+    };
+
+    QVERIFY(lines[0].last()->state->blockEvents == QVector<QSynedit::BlockDelimiterEvent>{
+                commentEvent(0, true)});
+    QVERIFY((lines[1].last()->state->blockEvents == QVector<QSynedit::BlockDelimiterEvent>{
+                commentEvent(0, false), commentEvent(text[1].indexOf("/*"), true)}));
+    QVERIFY(lines[2].last()->state->blockEvents.isEmpty());
+    QVERIFY(lines[3].last()->state->blockEvents == QVector<QSynedit::BlockDelimiterEvent>{
+                commentEvent(0, false)});
+    QVERIFY(lines[4].last()->state->blockEvents == QVector<QSynedit::BlockDelimiterEvent>{
+                commentEvent(text[4].indexOf("/*"), true)});
+    QVERIFY(lines[6].last()->state->blockEvents == QVector<QSynedit::BlockDelimiterEvent>{
+                commentEvent(0, false)});
+    QVERIFY((lines[7].last()->state->blockEvents == QVector<QSynedit::BlockDelimiterEvent>{
+                commentEvent(0, true), commentEvent(text[7].lastIndexOf("*/"), false)}));
+    for (const TokenInfoList &line : lines) {
+        for (const PTokenInfo &token : line) {
+            QCOMPARE(token->state->blockStarted, 0);
+            QCOMPARE(token->state->blockEnded, 0);
+        }
+    }
+}
+
+void TestCppSyntaxer::test_block_comment_fold_ignores_non_comments()
+{
+    QList<TokenInfoList> lines = parseLines(&mSyntaxer, {
+        "const char *text = \"/* not a comment */\";",
+        "char slash = '/'; // /* not a comment",
+        "const char *raw = R\"tag(",
+        "/* still raw text */",
+        ")tag\";"
+    });
+    for (const TokenInfoList &line : lines)
+        QVERIFY(line.last()->state->blockEvents.isEmpty());
+}
+
+void TestCppSyntaxer::test_directives_and_identifier_classification()
+{
+    mSyntaxer.setCustomTypeKeywords(QSet<QString>{"Widget"});
+    QList<TokenInfoList> lines = parseLines(&mSyntaxer, {
+        "#define VALUE 1",
+        "#if defined(VALUE)",
+        "#else",
+        "#endif",
+        "int value = 0x2AU;",
+        "Widget widget;"
+    });
+
+    QCOMPARE(filterTokens(lines, mSyntaxer.preprocessorAttribute()).join("|"),
+             "#define|1|#if|#else|#endif");
+    QCOMPARE(lines[0][2]->type, QSynedit::TokenType::Identifier);
+    QCOMPARE(lines[0][4]->type, QSynedit::TokenType::Default);
+    QCOMPARE(lines[0][4]->attribute, mSyntaxer.preprocessorAttribute());
+    QCOMPARE(lines[1][2]->type, QSynedit::TokenType::Identifier);
+    QCOMPARE(filterTokens(lines, mSyntaxer.keywordAttribute()),
+             QStringList({"int", "Widget"}));
+    QCOMPARE(filterTokens(lines, mSyntaxer.hexAttribute()),
+             QStringList({"0x2AU"}));
+    QCOMPARE(lines[4][2]->token, "value");
+    QCOMPARE(lines[4][2]->attribute, mSyntaxer.identifierAttribute());
+    QCOMPARE(lines[5][2]->token, "widget");
+    QCOMPARE(lines[5][2]->attribute, mSyntaxer.identifierAttribute());
+}
+
+#ifdef QSYNEDIT_PROFILE_TESTS
+void TestCppSyntaxer::test_profile_file()
+{
+    QString fileName = qEnvironmentVariable("QSYNEDIT_PROFILE_FILE");
+    if (fileName.isEmpty())
+        QSKIP("Set QSYNEDIT_PROFILE_FILE to run syntaxer profiling");
+    profileSyntaxerFile(&mSyntaxer, fileName, "cpp");
+}
+#endif
+
+void TestCppSyntaxer::test_create_instance_copies_settings()
+{
+    // createInstance copies ALL configuration: attribute color/style values
+    // and subclass options; the clone owns its attribute objects, so later
+    // changes on either side do not leak across (they are used from
+    // different threads)
+    mSyntaxer.keywordAttribute()->setForeground(QColor(1, 2, 3));
+    mSyntaxer.keywordAttribute()->setBackground(QColor(4, 5, 6));
+    mSyntaxer.keywordAttribute()->setStyles(
+                QSynedit::FontStyle::fsBold | QSynedit::FontStyle::fsItalic);
+    mSyntaxer.setCustomTypeKeywords(QSet<QString>{"foo", "bar"});
+    mSyntaxer.setHandleLastBackSlash(false);
+
+    auto clone = std::dynamic_pointer_cast<CppSyntaxer>(mSyntaxer.createInstance());
+    QVERIFY(clone);
+    QCOMPARE(clone->keywordAttribute()->foreground(), QColor(1, 2, 3));
+    QCOMPARE(clone->keywordAttribute()->background(), QColor(4, 5, 6));
+    QVERIFY(clone->keywordAttribute()->styles()
+            == (QSynedit::FontStyle::fsBold | QSynedit::FontStyle::fsItalic));
+    QVERIFY(clone->customTypeKeywords() == QSet<QString>({"foo", "bar"}));
+    QVERIFY(!clone->handleLastBackSlash());
+
+    // the clone's attribute objects are its own
+    QVERIFY(clone->keywordAttribute() != mSyntaxer.keywordAttribute());
+    clone->keywordAttribute()->setForeground(QColor(7, 8, 9));
+    QCOMPARE(mSyntaxer.keywordAttribute()->foreground(), QColor(1, 2, 3));
 }

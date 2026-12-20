@@ -21,23 +21,17 @@ namespace QSynedit {
 Syntaxer::Syntaxer() :
     mWordBreakChars{ WordBreakChars }
 {
-    mCommentAttribute = std::make_shared<TokenAttribute>(SYNS_AttrComment,
-                                                               TokenType::Comment);
+    mCommentAttribute = std::make_shared<TokenAttribute>(SYNS_AttrComment);
     addAttribute(mCommentAttribute);
-    mIdentifierAttribute = std::make_shared<TokenAttribute>(SYNS_AttrIdentifier,
-                                                                  TokenType::Identifier);
+    mIdentifierAttribute = std::make_shared<TokenAttribute>(SYNS_AttrIdentifier);
     addAttribute(mIdentifierAttribute);
-    mKeywordAttribute = std::make_shared<TokenAttribute>(SYNS_AttrReservedWord,
-                                                               TokenType::Keyword);
+    mKeywordAttribute = std::make_shared<TokenAttribute>(SYNS_AttrReservedWord);
     addAttribute(mKeywordAttribute);
-    mStringAttribute = std::make_shared<TokenAttribute>(SYNS_AttrString,
-                                                              TokenType::String);
+    mStringAttribute = std::make_shared<TokenAttribute>(SYNS_AttrString);
     addAttribute(mStringAttribute);
-    mWhitespaceAttribute = std::make_shared<TokenAttribute>(SYNS_AttrSpace,
-                                                                   TokenType::Space);
+    mWhitespaceAttribute = std::make_shared<TokenAttribute>(SYNS_AttrSpace);
     addAttribute(mWhitespaceAttribute);
-    mSymbolAttribute = std::make_shared<TokenAttribute>(SYNS_AttrSymbol,
-                                                                 TokenType::Symbol);
+    mSymbolAttribute = std::make_shared<TokenAttribute>(SYNS_AttrSymbol);
     addAttribute(mSymbolAttribute);
 }
 
@@ -156,12 +150,11 @@ QString Syntaxer::blockCommentEndSymbol() const
     return QString();
 }
 
-TokenAttribute::TokenAttribute(const QString &name, TokenType tokenType):
+TokenAttribute::TokenAttribute(const QString &name):
     mForeground(QColor()),
     mBackground(QColor()),
     mName(name),
-    mStyles(FontStyle::fsNone),
-    mTokenType(tokenType)
+    mStyles(FontStyle::fsNone)
 {
 
 }
@@ -175,7 +168,7 @@ bool SyntaxState::equals(const std::shared_ptr<SyntaxState> &s2) const
             && (blockLevel == s2->blockLevel) // needed by block folding
             && (blockStarted == s2->blockStarted)  // needed by block folding
             && (blockEnded == s2->blockEnded)    // needed by block folding;
-            && (blockEndedLastLine == s2->blockEndedLastLine) //needed by block folding;
+            && (blockEvents == s2->blockEvents)
             && (braceLevel == s2->braceLevel) // current braces embedding level (needed by rainbow color)
             && (bracketLevel == s2->bracketLevel) // current brackets embedding level (needed by rainbow color)
             && (parenthesisLevel == s2->parenthesisLevel) // current parenthesis embedding level (needed by rainbow color)
@@ -203,7 +196,6 @@ SyntaxState::SyntaxState():
     blockLevel{0},
     blockStarted{0},
     blockEnded{0},
-    blockEndedLastLine{0},
     braceLevel{0},
     bracketLevel{0},
     parenthesisLevel{0},
@@ -217,6 +209,18 @@ SyntaxState::SyntaxState():
 bool IndentInfo::operator==(const IndentInfo &i2) const
 {
     return type==i2.type && lineSeq==i2.lineSeq && keyword == i2.keyword;
+}
+
+void Syntaxer::copySettingsTo(Syntaxer *target) const
+{
+    // copy values into the target's own attribute objects, so the target's
+    // member pointers stay valid and nothing is shared across instances
+    for (auto it = mAttributes.constBegin(); it != mAttributes.constEnd(); ++it) {
+        PTokenAttribute targetAttr = target->mAttributes.value(it.key());
+        if (targetAttr)
+            targetAttr->copyFrom(*it.value());
+    }
+    target->mWordBreakChars = mWordBreakChars;
 }
 
 }

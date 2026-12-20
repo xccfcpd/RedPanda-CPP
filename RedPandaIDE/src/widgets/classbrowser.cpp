@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2022 Roy Qu (royqh1979@gmail.com)
+ * Copyright (C) 2020-2026 Roy Qu (royqh1979@gmail.com)
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -25,10 +25,18 @@
 #include "../utils.h"
 #include "../iconsmanager.h"
 
+static bool isAnonymousType(const PStatement &statement)
+{
+    return statement
+            && statement->command.startsWith("__RED_PANDA_IDE__")
+            && (statement->kind == StatementKind::Class
+                || statement->kind == StatementKind::EnumType
+                || statement->kind == StatementKind::EnumClassType);
+}
+
 ClassBrowserModel::ClassBrowserModel(QObject *parent):QAbstractItemModel(parent),
     mMutex()
 {
-    mClassBrowserType = ProjectClassBrowserType::CurrentFile;
     mRoot = new ClassBrowserNode();
     mRoot->parent = nullptr;
     mRoot->statement = PStatement();
@@ -102,38 +110,6 @@ int ClassBrowserModel::columnCount(const QModelIndex&) const
     return 1;
 }
 
-//void ClassBrowserModel::fetchMore(const QModelIndex &parent)
-//{
-//    if (!parent.isValid()) { // top level
-//        return;
-//    }
-
-//    ClassBrowserNode *parentNode = static_cast<ClassBrowserNode *>(parent.internalPointer());
-//    if (!parentNode->childrenFetched) {
-//        parentNode->childrenFetched = true;
-//        if (parentNode->statement && !parentNode->statement->children.isEmpty()) {
-//            filterChildren(parentNode, parentNode->statement->children);
-//            beginInsertRows(parent,0,parentNode->children.count());
-//            endInsertRows();
-//        }
-//    }
-//}
-
-//bool ClassBrowserModel::canFetchMore(const QModelIndex &parent) const
-//{
-//    if (!parent.isValid()) { // top level
-//        return false;
-//    }
-//    ClassBrowserNode *parentNode = static_cast<ClassBrowserNode *>(parent.internalPointer());
-//    if (!parentNode->childrenFetched) {
-//        if (parentNode->statement && !parentNode->statement->children.isEmpty())
-//            return true;
-//        else
-//            parentNode->childrenFetched = true;
-//    }
-//    return false;
-//}
-
 QVariant ClassBrowserModel::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid()){
@@ -144,42 +120,47 @@ QVariant ClassBrowserModel::data(const QModelIndex &index, int role) const
         return QVariant();
     if (role == Qt::DisplayRole) {
         if (node->statement) {
-            if (!(node->statement->type.isEmpty())) {
+            if (isAnonymousType(node->statement))
+                return tr("anonymous");
+            if (node->statement->kind == StatementKind::Namespace
+                    || node->statement->kind == StatementKind::InlineAlias)
+                return node->statement->command;
+            if (!(statementType(node->statement).isEmpty())) {
                 if ( (node->statement->kind == StatementKind::Variable)
                      || (node->statement->kind == StatementKind::Typedef) ) {
-                    if (node->statement->args.isEmpty())
-                        return node->statement->command + " : " + node->statement->type;
-                    else if (node->statement->args.startsWith("("))
+                    if (std::dynamic_pointer_cast<Statement>(node->statement)->args.isEmpty())
+                        return node->statement->command + " : " + statementType(node->statement);
+                    else if (std::dynamic_pointer_cast<Statement>(node->statement)->args.startsWith("("))
                         return QString("%1 : %2 (*)%3").arg(node->statement->command,
-                                                            node->statement->type,
-                                                            node->statement->args);
+                                                            statementType(node->statement),
+                                                            std::dynamic_pointer_cast<Statement>(node->statement)->args);
                     else
-                        return node->statement->command + " : " + node->statement->type + node->statement->args;
+                        return node->statement->command + " : " + statementType(node->statement) + std::dynamic_pointer_cast<Statement>(node->statement)->args;
                 } else if (node->statement->kind == StatementKind::Function) {
-                    return node->statement->command + node->statement->args + " : " + node->statement->type;
+                    return node->statement->command + statementDisplayArgs(node->statement) + " : " + statementType(node->statement);
                 } else if (node->statement->kind == StatementKind::OverloadedOperator) {
                     if (!CppParser::isIdentifier(node->statement->command)) {
-                        return "operator"+node->statement->command + node->statement->args + " : " + node->statement->type;
+                        return "operator"+node->statement->command + statementDisplayArgs(node->statement) + " : " + statementType(node->statement);
                     } else if (node->statement->command == "new"
                                || node->statement->command == "delete") {
-                        return "operator "+node->statement->command + node->statement->args + " : " + node->statement->type;
+                        return "operator "+node->statement->command + statementDisplayArgs(node->statement) + " : " + statementType(node->statement);
                     } else {
-                        return "operator "+node->statement->command + node->statement->args + " : " + node->statement->type + " " + node->statement->command;
+                        return "operator "+node->statement->command + statementDisplayArgs(node->statement) + " : " + statementType(node->statement) + " " + node->statement->command;
                     }
                 } else if (node->statement->kind == StatementKind::LiteralOperator) {
-                    return "operator \"\""+node->statement->command + node->statement->args + " : " + node->statement->type;
+                    return "operator \"\""+node->statement->command + statementDisplayArgs(node->statement) + " : " + statementType(node->statement);
                 }
             }
             if (node->statement->kind == StatementKind::Enum) {
-                if (!node->statement->value.isEmpty())
-                    return node->statement->command + node->statement->args + QString("(%1)").arg(node->statement->value);
+                if (!std::dynamic_pointer_cast<Statement>(node->statement)->value.isEmpty())
+                    return node->statement->command + std::dynamic_pointer_cast<Statement>(node->statement)->args + QString("(%1)").arg(std::dynamic_pointer_cast<Statement>(node->statement)->value);
                 else
                     return node->statement->command;
             }
             if (node->statement->command == "{") {
                 return "anonymous";
             }
-            return node->statement->command + node->statement->args;
+            return node->statement->command + statementDisplayArgs(node->statement);
         }
     } else if (role == Qt::ForegroundRole) {
         if (mColors && node->statement) {
@@ -205,33 +186,34 @@ QVariant ClassBrowserModel::data(const QModelIndex &index, int role) const
     return QVariant();
 }
 
-const PCppParser &ClassBrowserModel::parser() const
+PCppParser ClassBrowserModel::parser() const
 {
-    return mParser;
+    return mParser.lock();
 }
 
 void ClassBrowserModel::setParser(const PCppParser &newCppParser)
 {
-    if (mParser) {
-        disconnect(mParser.get(),
+    PCppParser oldParser = mParser.lock();
+    if (oldParser) {
+        disconnect(oldParser.get(),
                    &CppParser::parseFinished,
                    this,
                    &ClassBrowserModel::fillStatements);
-        disconnect(mParser.get(),
+        disconnect(oldParser.get(),
                    &CppParser::parseStarted,
                    this,
-                   &ClassBrowserModel::clear);
+                   &ClassBrowserModel::refreshStarted);
     }
     mParser = newCppParser;
-    if (mParser) {
-        connect(mParser.get(),
+    if (newCppParser) {
+        connect(newCppParser.get(),
                    &CppParser::parseFinished,
                    this,
                    &ClassBrowserModel::fillStatements);
-        connect(mParser.get(),
+        connect(newCppParser.get(),
                    &CppParser::parseStarted,
                    this,
-                   &ClassBrowserModel::clear);
+                   &ClassBrowserModel::refreshStarted);
     } else {
         clear();
     }
@@ -243,13 +225,17 @@ void ClassBrowserModel::clear()
     mRoot->children.clear();
     mNodes.clear();
     mNodeIndex.clear();
-    mProcessedStatements.clear();
-    mDummyStatements.clear();
-    mScopeNodes.clear();
+    mTopLevelStatements.clear();
+    mNestedStatements.clear();
     endResetModel();
 }
 
 void ClassBrowserModel::fillStatements()
+{
+    doFillStatements(mParser.lock());
+}
+
+void ClassBrowserModel::doFillStatements(const PCppParser &parser)
 {
     {
         QMutexLocker locker(&mMutex);
@@ -258,23 +244,32 @@ void ClassBrowserModel::fillStatements()
         mUpdating = true;
     }
     emit refreshStarted();
-    clear();
-    beginResetModel();
     {
         auto action = finally([this]{
-            endResetModel();
             mUpdating = false;
             emit refreshEnd();
         });
-        if (!mParser)
+        if (!parser || !parser->enabled()) {
+            clear();
             return;
-        if (!mParser->enabled())
+        }
+        if (!parser->freeze())
             return;
-        if (!mParser->freeze())
-            return;
-        addMembers();
-        mParser->unFreeze();
+        buildStatementTree(parser);
+        parser->unFreeze();
     }
+}
+
+QString ClassBrowserModel::generateStatementKey(const PStatement& statement) const
+{
+    QString normalizedArgs;
+    if (statement->kind != StatementKind::Namespace
+            && statement->kind != StatementKind::InlineAlias)
+        normalizedArgs = std::dynamic_pointer_cast<Statement>(statement)->normalizedArgs;
+
+    return QString("%1+%2+%3")
+                .arg(statement->fullName, normalizedArgs)
+                .arg((int)statement->kind);
 }
 
 PClassBrowserNode ClassBrowserModel::addChild(ClassBrowserNode *node, const PStatement& statement)
@@ -282,220 +277,188 @@ PClassBrowserNode ClassBrowserModel::addChild(ClassBrowserNode *node, const PSta
     PClassBrowserNode newNode = std::make_shared<ClassBrowserNode>();
     newNode->parent = node;
     newNode->statement = statement;
-//    newNode->childrenFetched = false;
     node->children.append(newNode.get());
     mNodes.append(newNode);
-    mNodeIndex.insert(
-                QString("%1+%2+%3")
-                .arg(statement->fullName,
-                     statement->noNameArgs)
-                .arg((int)statement->kind),newNode);
-    mProcessedStatements.insert(statement.get());
-    if (isScopeStatement(statement)) {
-        mScopeNodes.insert(statement->fullName,newNode);
-    }
-    //don't show enum type's children values (they are displayed in parent scope)
-//    if (statement->kind != StatementKind::skEnumType) {
-        filterChildren(newNode.get(), statement->children);
-//    }
+    mNodeIndex.insert(generateStatementKey(statement),newNode);
     return newNode;
 }
 
-void ClassBrowserModel::addMembers()
+void ClassBrowserModel::removeNode(ClassBrowserNode *node)
 {
-    if (mClassBrowserType==ProjectClassBrowserType::CurrentFile) {
-        if (mCurrentFile.isEmpty())
-            return;
-        // show statements in the file
-        PParsedFileInfo p = mParser->findFileInfo(mCurrentFile);
-        if (!p)
-            return;
-        filterChildren(mRoot,p->statements());
-    } else {
-        if (mParser->projectFiles().isEmpty())
-            return;
-        foreach(const QString& file,mParser->projectFiles()) {
-            PParsedFileInfo p = mParser->findFileInfo(file);
-            if (!p)
-                return;
-            filterChildren(mRoot,p->statements());
+    const QVector<ClassBrowserNode *> children = node->children;
+    for (ClassBrowserNode *child : children)
+        removeNode(child);
+    mNodeIndex.remove(generateStatementKey(node->statement));
+    mNodes.removeOne(node->shared_from_this());
+}
+
+void ClassBrowserModel::buildStatementTree(const PCppParser &parser)
+{
+    mTopLevelStatements.clear();
+    mNestedStatements.clear();
+    QList<PParsedFileInfo> fileInfos;
+    PParsedFileInfo current = parser->findFileInfo(mCurrentFile);
+    if (current)
+        fileInfos.append(current);
+
+    for (const PParsedFileInfo &fileInfo : fileInfos) {
+        for (const std::weak_ptr<AbstractStatement> &weakStatement : fileInfo->statements()) {
+            PStatement statement = weakStatement.lock();
+            while (statement) {
+                QSet<PStatement> &statements = statement->parentScope.lock()
+                        ? mNestedStatements : mTopLevelStatements;
+                if (statements.contains(statement))
+                    break;
+                statements.insert(statement);
+                statement = statement->parentScope.lock();
+            }
         }
     }
+    updateChildren(mRoot, mTopLevelStatements.values(), parser);
+    emit layoutAboutToBeChanged();
+    const QList<QModelIndex> oldIndexes = persistentIndexList();
     sortNode(mRoot);
+    for (const QModelIndex &oldIndex : oldIndexes) {
+        if (oldIndex.isValid()) {
+            auto node = static_cast<ClassBrowserNode *>(oldIndex.internalPointer());
+            changePersistentIndex(oldIndex, indexForNode(node));
+        }
+    }
+    emit layoutChanged();
 }
 
 void ClassBrowserModel::sortNode(ClassBrowserNode *node)
 {
-    if (!pSettings->ui().classBrowserSortAlpha()) {
-        if (mClassBrowserType==ProjectClassBrowserType::CurrentFile) {
-            std::sort(node->children.begin(),node->children.end(),
-                      [](ClassBrowserNode* node1,ClassBrowserNode* node2) {
-                return (node1->statement->line < node2->statement->line);
-            });
-        } else {
-            std::sort(node->children.begin(),node->children.end(),
-                      [](ClassBrowserNode* node1,ClassBrowserNode* node2) {
-                int comp=QString::compare(node1->statement->fileName, node2->statement->fileName);
-                if (comp<0)
-                    return true;
-                else if (comp==0)
-                    return (node1->statement->line < node2->statement->line);
-                return false;
-            });
-        };
-    }
-
-    if (pSettings->ui().classBrowserSortAlpha()
-            && pSettings->ui().classBrowserSortType()) {
-        std::sort(node->children.begin(),node->children.end(),
-                  [](ClassBrowserNode* node1,ClassBrowserNode* node2) {
-            if (node1->statement->kind < node2->statement->kind) {
-                return true;
-            } else if (node1->statement->kind == node2->statement->kind) {
-                return node1->statement->command.toLower() < node2->statement->command.toLower();
-            } else {
-                return false;
-            }
-        });
-    } else if (pSettings->ui().classBrowserSortAlpha()) {
-        std::sort(node->children.begin(),node->children.end(),
-                  [](ClassBrowserNode* node1,ClassBrowserNode* node2) {
-            return node1->statement->command.toLower() < node2->statement->command.toLower();
-        });
-    } else if (pSettings->ui().classBrowserSortType()) {
-        std::sort(node->children.begin(),node->children.end(),
-                  [](ClassBrowserNode* node1,ClassBrowserNode* node2) {
+    const bool sortAlpha = pSettings->ui().classBrowserSortAlpha();
+    const bool sortType = pSettings->ui().classBrowserSortType();
+    std::sort(node->children.begin(),node->children.end(),
+              [this, sortAlpha, sortType](ClassBrowserNode* node1,ClassBrowserNode* node2) {
+        if (sortType && node1->statement->kind != node2->statement->kind)
             return node1->statement->kind < node2->statement->kind;
-        });
-    }
+        if (sortType) {
+            bool firstAnonymous = isAnonymousType(node1->statement);
+            bool secondAnonymous = isAnonymousType(node2->statement);
+            if (firstAnonymous != secondAnonymous)
+                return firstAnonymous;
+            if (firstAnonymous) {
+                StatementOccurrence first = statementDefinitionForNavigation(node1->statement);
+                StatementOccurrence second = statementDefinitionForNavigation(node2->statement);
+                return first.range.start.line < second.range.start.line;
+            }
+        }
+        if (sortAlpha)
+            return node1->statement->command.toLower() < node2->statement->command.toLower();
+        if (sortType)
+            return false;
+        StatementOccurrence first = statementDeclarationForNavigation(
+                    node1->statement, mCurrentFile);
+        StatementOccurrence second = statementDeclarationForNavigation(
+                    node2->statement, mCurrentFile);
+        return first.range.start.line < second.range.start.line;
+    });
     foreach(ClassBrowserNode* child,node->children) {
         sortNode(child);
     }
 }
 
-void ClassBrowserModel::filterChildren(ClassBrowserNode *node, const StatementMap &statements)
+bool ClassBrowserModel::shouldShowStatement(ClassBrowserNode *node, const PStatement &statement) const
 {
-    for (PStatement statement:statements) {
-        if (mClassBrowserType==ProjectClassBrowserType::WholeProject
-                && !statement->inProject())
-            continue;
-
-        if (mProcessedStatements.contains(statement.get()))
-            continue;
-//        if (statement->properties.testFlag(StatementProperty::spDummyStatement))
-//            continue;
-
-        if (statement->kind == StatementKind::Block)
-            continue;
-        if (statement->kind == StatementKind::Lambda)
-            continue;
-        if (statement->isInherited() && !pSettings->ui().classBrowserShowInherited())
-            continue;
-
-        if (statement == node->statement) // prevent infinite recursion
-            continue;
-
-        if (statement->scope == StatementScope::Local)
-            continue;
-
-        if (pSettings->codeCompletion().hideSymbolsStartsWithTwoUnderLine()
-            && statement->command.startsWith("__")
-            && statement->fileName != mCurrentFile
-                && statement->definitionFileName != mCurrentFile
-                )
-        continue;
-
-        if (pSettings->codeCompletion().hideSymbolsStartsWithUnderLine()
-                && statement->kind != StatementKind::LiteralOperator
-                && statement->command.startsWith('_')
-                && statement->fileName != mCurrentFile
-                && statement->definitionFileName != mCurrentFile
-                )
-        continue;
-
-        ClassBrowserNode *parentNode=node;
-        // we only test and handle orphan statements in the top level (node->statement is null)
-        PStatement parentScope = statement->parentScope.lock();
-        if ( (parentScope!=node->statement)
-                && (!parentScope || !node->statement
-                    || parentScope->fullName!=node->statement->fullName)) {
-//          //should not happend, just in case of error
-//            if (!parentScope)
-//                continue;
-
-            // Processing the orphan statement
-                //the statement's parent is in this file, so it's not a real orphan
-//            if ((parentScope->fileName==mCurrentFile)
-//                    ||(parentScope->definitionFileName==mCurrentFile))
-//                continue;
-
-            ClassBrowserNode *dummyNode = getParentNode(parentScope,1);
-            if (dummyNode)
-                parentNode = dummyNode;
-        }
-        if (isScopeStatement(statement)) {
-            //PStatement dummy = mDummyStatements.value(statement->fullName,PStatement());
-            PClassBrowserNode scopeNode = mScopeNodes.value(statement->fullName,PClassBrowserNode());
-            if (!scopeNode) {
-                PStatement dummy = createDummy(statement);
-                scopeNode = addChild(parentNode,dummy);
-            }
-            filterChildren(scopeNode.get(),statement->children);
-        } else {
-            addChild(parentNode,statement);
-        }
-    }
-}
-
-PStatement ClassBrowserModel::createDummy(const PStatement& statement)
-{
-    PStatement result = std::make_shared<Statement>();
-    result->parentScope = statement->parentScope;
-    result->command = statement->command;
-    result->args = statement->args;
-    result->noNameArgs = statement->noNameArgs;
-    result->fullName = statement->fullName;
-    result->kind = statement->kind;
-    result->type = statement->type;
-    result->value = statement->value;
-    result->scope = statement->scope;
-    result->accessibility = statement->accessibility;
-    result->properties = statement->properties;
-    result->fileName= statement->fileName;
-    result->line = statement->line;
-    result->definitionFileName = statement->fileName;
-    result->definitionLine = statement->definitionLine;
-    mDummyStatements.insert(result->fullName,result);
-    return result;
-}
-
-ClassBrowserNode* ClassBrowserModel::getParentNode(const PStatement &parentStatement, int depth)
-{
-    Q_ASSERT(depth<=10);
-    if (depth>10) return mRoot;
-    if (!parentStatement) return mRoot;
-    if (!isScopeStatement(parentStatement)) return mRoot;
-
-    PClassBrowserNode parentNode = mScopeNodes.value(parentStatement->fullName,PClassBrowserNode());
-    if (!parentNode) {
-        PStatement dummyParent = createDummy(parentStatement);
-        ClassBrowserNode *grandNode = getParentNode(parentStatement->parentScope.lock(), depth+1);
-        parentNode = addChild(grandNode,dummyParent);
-    }
-    return parentNode.get();
-}
-
-bool ClassBrowserModel::isScopeStatement(const PStatement &statement)
-{
-    switch(statement->kind) {
-    case StatementKind::Class:
-    case StatementKind::Namespace:
-    case StatementKind::EnumClassType:
-    case StatementKind::EnumType:
-        return true;
-    default:
+    if (!statement)
         return false;
+    PStatement parentScope = statement->parentScope.lock();
+    const QSet<PStatement> &statementsToShow = parentScope
+            ? mNestedStatements : mTopLevelStatements;
+    if (!statementsToShow.contains(statement))
+        return false;
+    if (statement->kind == StatementKind::Enum
+            && (!parentScope
+                || (parentScope->kind != StatementKind::EnumType
+                    && parentScope->kind != StatementKind::EnumClassType)))
+        return false;
+    if (statement->kind == StatementKind::Block
+            || statement->kind == StatementKind::Lambda
+            || statement == node->statement
+            || statement->scope == StatementScope::Local)
+        return false;
+
+    StatementOccurrence declaration = statementDeclarationForNavigation(statement, mCurrentFile);
+    StatementOccurrence definition = statementDefinitionForNavigation(statement);
+    if (pSettings->codeCompletion().hideSymbolsStartsWithTwoUnderLine()
+            && statement->command.startsWith("__")
+            && declaration.fileName != mCurrentFile
+            && definition.fileName != mCurrentFile)
+        return false;
+    if (pSettings->codeCompletion().hideSymbolsStartsWithUnderLine()
+            && statement->kind != StatementKind::LiteralOperator
+            && statement->command.startsWith('_')
+            && declaration.fileName != mCurrentFile
+            && definition.fileName != mCurrentFile)
+        return false;
+
+    return parentScope == node->statement
+            || (parentScope && node->statement
+                && parentScope->fullName == node->statement->fullName);
+}
+
+void ClassBrowserModel::updateChildren(ClassBrowserNode *node, const StatementList &statements,
+                                       const PCppParser &parser)
+{
+    QStringList orderedKeys;
+    QHash<QString, PStatement> statementsByKey;
+    for (const PStatement &statement : statements) {
+        if (!shouldShowStatement(node, statement))
+            continue;
+        QString key = generateStatementKey(statement);
+        if (!statementsByKey.contains(key))
+            orderedKeys.append(key);
+        statementsByKey.insert(key, statement);
     }
+
+    QHash<QString, PClassBrowserNode> nodesByKey;
+    for (ClassBrowserNode *child : node->children)
+        nodesByKey.insert(generateStatementKey(child->statement), child->shared_from_this());
+
+    QModelIndex parentIndex = indexForNode(node);
+    for (int row = node->children.count() - 1; row >= 0; --row) {
+        PClassBrowserNode child = node->children[row]->shared_from_this();
+        if (statementsByKey.contains(generateStatementKey(child->statement)))
+            continue;
+        beginRemoveRows(parentIndex, row, row);
+        node->children.remove(row, 1);
+        removeNode(child.get());
+        endRemoveRows();
+    }
+
+    for (const QString &key : orderedKeys) {
+        PStatement statement = statementsByKey.value(key);
+        PClassBrowserNode child = nodesByKey.value(key);
+        if (child) {
+            int row = node->children.indexOf(child.get());
+            QModelIndex childIndex = index(row, 0, parentIndex);
+            child->statement = statement;
+            mNodeIndex.insert(key, child);
+            emit dataChanged(childIndex, childIndex);
+        } else {
+            int row = node->children.count();
+            beginInsertRows(parentIndex, row, row);
+            child = addChild(node, statement);
+            endInsertRows();
+        }
+        updateChildren(child.get(), parser->membersOfStatement(statement), parser);
+    }
+}
+
+QModelIndex ClassBrowserModel::indexForNode(ClassBrowserNode *node) const
+{
+    if (!node || node == mRoot)
+        return QModelIndex();
+    ClassBrowserNode *parentNode = node->parent;
+    if (!parentNode)
+        return QModelIndex();
+    int row = parentNode->children.indexOf(node);
+    if (row < 0)
+        return QModelIndex();
+    return createIndex(row, 0, node);
 }
 
 QModelIndex ClassBrowserModel::modelIndexForStatement(const QString &key) const
@@ -503,31 +466,33 @@ QModelIndex ClassBrowserModel::modelIndexForStatement(const QString &key) const
     QMutexLocker locker(&mMutex);
     if (mUpdating)
         return QModelIndex();
-    PClassBrowserNode node=mNodeIndex.value(key,PClassBrowserNode());
-    if (!node)
-        return QModelIndex();
-
-    ClassBrowserNode *parentNode=node->parent;
-    if (!parentNode)
-        return QModelIndex();
-    int row=parentNode->children.indexOf(node.get());
-    if (row<0)
-        return QModelIndex();
-    return createIndex(row,0,node.get());
+    return indexForNode(mNodeIndex.value(key).get());
 }
 
-ProjectClassBrowserType ClassBrowserModel::classBrowserType() const
+QModelIndex ClassBrowserModel::modelIndexForStatement(const PStatement &statement) const
 {
-    return mClassBrowserType;
-}
-
-void ClassBrowserModel::setClassBrowserType(ProjectClassBrowserType newClassBrowserType)
-{
-    if (mClassBrowserType != newClassBrowserType) {
-        beginUpdate();
-        mClassBrowserType = newClassBrowserType;
-        endUpdate();
+    if (!statement)
+        return QModelIndex();
+    QModelIndex index = modelIndexForStatement(generateStatementKey(statement));
+    if (index.isValid() || statement->kind != StatementKind::Enum)
+        return index;
+    PCppParser parser = mParser.lock();
+    if (!parser)
+        return QModelIndex();
+    StatementOccurrence definition = statementDefinitionForNavigation(statement);
+    auto normal = std::dynamic_pointer_cast<Statement>(statement);
+    if (!definition.range.start.isValid() || !normal)
+        return QModelIndex();
+    PStatement enumType = parser->findStatement(normal->typeInfo.qualifiedName);
+    if (!enumType)
+        return QModelIndex();
+    for (const PStatement &member : parser->membersOfStatement(enumType)) {
+        if (member->kind == StatementKind::Enum
+                && member->definition.fileName == definition.fileName
+                && member->definition.range == definition.range)
+            return modelIndexForStatement(generateStatementKey(member));
     }
+    return QModelIndex();
 }
 
 const std::shared_ptr<QHash<StatementKind, std::shared_ptr<ColorSchemeItem> > > &ClassBrowserModel::colors() const
@@ -547,6 +512,9 @@ const QString &ClassBrowserModel::currentFile() const
 
 void ClassBrowserModel::setCurrentFile(const QString &newCurrentFile)
 {
+    if (mCurrentFile == newCurrentFile)
+        return;
+    clear();
     mCurrentFile = newCurrentFile;
 }
 
@@ -559,8 +527,8 @@ void ClassBrowserModel::endUpdate()
 {
     mUpdateCount--;
     if (mUpdateCount == 0) {
-        if (mParser && !mParser->parsing()) {
-            fillStatements();
-        }
+        PCppParser parser = mParser.lock();
+        if (parser && !parser->parsing())
+            doFillStatements(parser);
     }
 }

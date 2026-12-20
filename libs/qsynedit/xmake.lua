@@ -10,9 +10,11 @@ target("qsynedit")
     add_files(
         "qsynedit/codefolding.cpp",
         "qsynedit/constants.cpp",
+        "qsynedit/glyphcalculator.cpp",
         "qsynedit/keystrokes.cpp",
         "qsynedit/miscprocs.cpp",
         "qsynedit/painter.cpp",
+        "qsynedit/rowindex.cpp",
         "qsynedit/types.cpp",
         -- exporter
         "qsynedit/exporter/exporter.cpp",
@@ -31,12 +33,15 @@ target("qsynedit")
         "qsynedit/syntaxer/makefile.cpp",
         "qsynedit/syntaxer/nasm.cpp",
         "qsynedit/syntaxer/syntaxer.cpp",
-        "qsynedit/syntaxer/textfile.cpp")
+        "qsynedit/syntaxer/textfile.cpp",
+        -- searcher
+        "qsynedit/searcher/documentsearchsession.cpp")
 
     add_moc_classes(
         "qsynedit/document",
         "qsynedit/gutter",
         "qsynedit/qsynedit",
+        "qsynedit/wraplayoutjob",
         -- searcher
         "qsynedit/searcher/baseseacher",
         "qsynedit/searcher/basicsearcher",

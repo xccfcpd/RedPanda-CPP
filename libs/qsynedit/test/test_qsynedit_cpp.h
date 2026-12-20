@@ -7,6 +7,8 @@ namespace QSynedit{
 class TestQSyneditCpp : public TestQSyneditBase
 {
     Q_OBJECT
+private:
+    EditorOptions mDefaultOptions;
 private slots:
     void initTestCase();
     void cleanup();
@@ -64,8 +66,21 @@ private slots:
     void test_input_input_chars_undo();
 
     void test_input_tab_in_empty_file();
+    void test_tab_input_variants_data();
+    void test_tab_input_variants();
+    void test_tab_input_unicode_data();
+    void test_tab_input_unicode();
+    void test_tab_boundaries_font_independent();
     void test_block_indent();
+    void test_block_indent_variants_data();
+    void test_block_indent_variants();
     void test_block_unindent();
+    void test_block_unindent_variants_data();
+    void test_block_unindent_variants();
+    void test_backspace_tab_boundaries_data();
+    void test_backspace_tab_boundaries();
+    void test_delete_tab_boundaries_data();
+    void test_delete_tab_boundaries();
 
     void test_replace_line_in_empty_file();
     void test_replace_line_at_file_begin_end();
@@ -87,6 +102,8 @@ private slots:
     void test_merge_with_prev_line_with_collapsed_block3();
 
     void test_delete_and_backspace_chars_undo();
+    void test_delete_undo_caret_position();
+    void test_undo_added_signal();
 
     // The signals linesDeleted()/linesInserted() must name the line that really
     // disappears from / appears in the document, even when QSynEdit edits another
@@ -141,6 +158,35 @@ private slots:
     void test_move_down_before_collapsed_block();
 
     void test_copy_paste_rawstring();
+    void test_paste_multiline_auto_indent();
+    void test_cut_selection();
+    void test_cut_current_line_without_selection();
+    void test_paste_replaces_selection();
+    void test_grouped_editing_undo_redo();
+    void test_nested_grouped_editing();
+    void test_grouped_editing_keeps_selection_mode();
+    void test_column_select_content();
+    void test_column_input_char();
+    void test_column_input_at_column_cursor();
+    void test_column_backspace();
+    void test_column_cut();
+    void test_column_mode_alt_selection();
+    void test_column_delete_char();
+    void test_column_overwrite_input();
+    void test_column_overwrite_at_column_cursor();
+    void test_column_overwrite_at_eol();
+    void test_column_select_content_cjk();
+    void test_column_delete_cjk();
+    void test_column_delete_tab_snap();
+    void test_column_has_content_cjk_layout();
+    void test_column_delete_prop_font();
+    void test_column_paste_single_line();
+    void test_column_paste_multi_line();
+    void test_column_paste_multi_line_unequal();
+    void test_column_paste_short_line();
+    void test_column_paste_at_column_cursor();
+    void test_overwrite_input_with_selection();
+    void test_no_auto_indent_break_line();
     void test_copy_paste_ending_with_backslash();
     void test_setseltext_and_indent();
     void test_setseltext_and_indent2();
@@ -149,8 +195,28 @@ private slots:
     void test_auto_indent_for_parenthesis();
     void test_auto_indent_for_brace_after_closing_parenthesis();
     void test_auto_indent_for_if_else();
+    void test_edit_operations_are_batched();
     void test_auto_indent_for_if_else_2();
     void test_auto_indent_for_if_else_3();
+    void test_auto_indent_edit_matrix_data();
+    void test_auto_indent_edit_matrix();
+
+    void test_shared_document_basics();
+    void test_shared_document_fold_shift();
+    void test_shared_document_syntaxer();
+    void test_shared_document_caret_shift();
+    void test_shared_document_close_first_view();
+    void test_shared_document_modified_sync();
+
+    // The signals linesDeleted()/linesInserted() must name the line that really
+    // disappears from / appears in the document, even when QSynEdit edits another
+    // line internally to keep the syntax state and the folds (see
+    // QSynEdit::shouldDeleteNextLine()).
+    void test_merge_with_next_line_reports_the_deleted_line();
+    void test_merge_with_next_line_reports_the_deleted_line_when_the_current_is_replaced();
+    void test_merge_with_prev_line_reports_the_deleted_line();
+    void test_undo_of_a_merge_reports_the_inserted_line();
+    void test_undo_of_a_merge_reports_the_inserted_line_when_the_current_was_replaced();
 };
 
 }

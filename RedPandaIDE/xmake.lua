@@ -126,8 +126,27 @@ target("RedPandaIDE")
         "src/debugger/gdbmiresultparser.cpp",
         -- parser
         "src/parser/cpppreprocessor.cpp",
+        "src/parser/pptoken.cpp",
+        "src/parser/ppexpander.cpp",
         "src/parser/cpptokenizer.cpp",
+        "src/parser/cpptokencursor.cpp",
+        "src/parser/cpptypes.cpp",
+        "src/parser/cppdeclarationparser.cpp",
+        "src/parser/cppsyntaxparser.cpp",
+        "src/parser/cppstatementbuilder.cpp",
+        "src/parser/cpptyperesolver.cpp",
+        "src/parser/typeoperationregistry.cpp",
+        "src/parser/cppexpressionevaluator.cpp",
+        "src/parser/cppscopes.cpp",
         "src/parser/parserutils.cpp",
+        "src/parser/statementmodel.cpp",
+        -- editor
+        "src/editor/cppexpressionextractor.cpp",
+        -- search
+        "src/search/filesearchengine.cpp",
+        "src/search/searchresultreplacer.cpp",
+        -- refactor
+        "src/refactor/cpprefactor.cpp",
         -- problems
         "src/problems/freeprojectsetformat.cpp",
         "src/problems/problemcasevalidator.cpp",
@@ -159,8 +178,7 @@ target("RedPandaIDE")
     add_moc_classes(
         "src/caretlist",
         "src/codesnippetsmanager",
-        "src/cpprefacter",
-        "src/editor",
+        "src/editor/editor",
         "src/editormanager",
         "src/iconsmanager",
         "src/main",

@@ -27,17 +27,18 @@ public:
     HTMLExporter(const HTMLExporter&)=delete;
     const HTMLExporter& operator=(const HTMLExporter&)=delete;
 
+    void clear() override;
     bool createHTMLFragment() const;
     void setCreateHTMLFragment(bool createHTMLFragment);
 
 protected:
     bool mCreateHTMLFragment;
 private:
-    PTokenAttribute mLastAttri;
-    QString attriToCSS(PTokenAttribute attri, const QString& uniqueAttriName);
+    PaintHighlightToken mLastToken;
+    QString attrToCSS(const PaintHighlightToken &token, const QString& uniqueAttrName);
     QString colorToHTML(const QColor &color) const;
     QString getStyleName(PSyntaxer syntaxer,
-                         PTokenAttribute attri);
+                         const PaintHighlightToken &token);
 //    QString makeValidName(const QString &name);
     // Exporter interface
 protected:
@@ -49,12 +50,13 @@ protected:
     QString getFooter() override;
     QString getFormatName() override;
     QString getHeader() override;
-    void setTokenAttribute(PTokenAttribute Attri) override;
+    void setTokenAttribute(const PaintHighlightToken &token) override;
 protected:
     QString getStartLineNumberString(int startLine, int endLine) override;
     QString getEndLineNumberString(int startLine, int endLine) override;
 private:
     QHash<QString,QString> mCssNames;
+    QHash<QString,PaintHighlightToken> mStyleTokens;
 };
 }
 #endif // HTMLEXPORTER_H

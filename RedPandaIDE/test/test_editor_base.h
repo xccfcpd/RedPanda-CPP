@@ -8,12 +8,15 @@ class SettingsPersistor;
 class DirSettings;
 class EditorSettings;
 class ColorManager;
+class SystemConsts;
+class CharsetInfoManager;
 
 class TestEditorBase: public QObject
 {
     Q_OBJECT
 public:
     TestEditorBase(QObject *parent=nullptr);
+    ~TestEditorBase() override;
 protected:
     void init_editor();
     // The editor is shared by all the tests of a class (see init_editor()), so a
@@ -29,6 +32,8 @@ protected:
     std::shared_ptr<DirSettings> mDirSettings;
     std::shared_ptr<EditorSettings> mEditorSettings;
     std::shared_ptr<ColorManager> mColorManager;
+    std::shared_ptr<SystemConsts> mSystemConsts;
+    std::unique_ptr<CharsetInfoManager> mCharsetInfoManager;
 
 };
 

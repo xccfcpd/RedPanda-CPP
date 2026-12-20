@@ -208,46 +208,35 @@ static bool isEscapingSeqChar(const QChar& ch) {
 
 CppSyntaxer::CppSyntaxer(): Syntaxer()
 {
-    mCharAttribute = std::make_shared<TokenAttribute>(SYNS_AttrCharacter,
-                                                            TokenType::Character);
+    mCharAttribute = std::make_shared<TokenAttribute>(SYNS_AttrCharacter);
     addAttribute(mCharAttribute);
 
-    mClassAttribute = std::make_shared<TokenAttribute>(SYNS_AttrClass,
-                                                             TokenType::Identifier);
+    mClassAttribute = std::make_shared<TokenAttribute>(SYNS_AttrClass);
     addAttribute(mClassAttribute);
-    mFloatAttribute = std::make_shared<TokenAttribute>(SYNS_AttrFloat,
-                                                             TokenType::Number);
+    mFloatAttribute = std::make_shared<TokenAttribute>(SYNS_AttrFloat);
     addAttribute(mFloatAttribute);
-    mFunctionAttribute = std::make_shared<TokenAttribute>(SYNS_AttrFunction,
-                                                                TokenType::Identifier);
+    mFunctionAttribute = std::make_shared<TokenAttribute>(SYNS_AttrFunction);
     addAttribute(mFunctionAttribute);
-    mGlobalVarAttribute = std::make_shared<TokenAttribute>(SYNS_AttrGlobalVariable,
-                                                                 TokenType::Identifier);
+    mGlobalVarAttribute = std::make_shared<TokenAttribute>(SYNS_AttrGlobalVariable);
     addAttribute(mGlobalVarAttribute);
-    mHexAttribute = std::make_shared<TokenAttribute>(SYNS_AttrHexadecimal,
-                                                           TokenType::Number);
+    mHexAttribute = std::make_shared<TokenAttribute>(SYNS_AttrHexadecimal);
     addAttribute(mHexAttribute);
-    mInvalidAttribute = std::make_shared<TokenAttribute>(SYNS_AttrIllegalChar,
-                                                               TokenType::Error);
+    mInvalidAttribute = std::make_shared<TokenAttribute>(SYNS_AttrIllegalChar);
     addAttribute(mInvalidAttribute);
-    mLocalVarAttribute = std::make_shared<TokenAttribute>(SYNS_AttrLocalVariable,
-                                                                TokenType::Identifier);
+    mLocalVarAttribute = std::make_shared<TokenAttribute>(SYNS_AttrLocalVariable);
     addAttribute(mLocalVarAttribute);
-    mNumberAttribute = std::make_shared<TokenAttribute>(SYNS_AttrNumber,
-                                                              TokenType::Number);
+    mNumberAttribute = std::make_shared<TokenAttribute>(SYNS_AttrNumber);
     addAttribute(mNumberAttribute);
-    mOctAttribute = std::make_shared<TokenAttribute>(SYNS_AttrOctal,
-                                                           TokenType::Number);
+    mOctAttribute = std::make_shared<TokenAttribute>(SYNS_AttrOctal);
     addAttribute(mOctAttribute);
-    mPreprocessorAttribute = std::make_shared<TokenAttribute>(SYNS_AttrPreprocessor,
-                                                                    TokenType::Preprocessor);
+    mPreprocessorAttribute = std::make_shared<TokenAttribute>(SYNS_AttrPreprocessor);
     addAttribute(mPreprocessorAttribute);
 
-    mStringEscapeSequenceAttribute = std::make_shared<TokenAttribute>(SYNS_AttrStringEscapeSequences,
-                                                                            TokenType::String);
+    mStringEscapeSequenceAttribute = std::make_shared<TokenAttribute>(SYNS_AttrStringEscapeSequences);
     addAttribute(mStringEscapeSequenceAttribute);
-    mVariableAttribute = std::make_shared<TokenAttribute>(SYNS_AttrVariable,
-                                                                TokenType::Identifier);
+    mStringFormatSpecifierAttribute = std::make_shared<TokenAttribute>(SYNS_AttrStringFormatSpecifiers);
+    addAttribute(mStringFormatSpecifierAttribute);
+    mVariableAttribute = std::make_shared<TokenAttribute>(SYNS_AttrVariable);
     addAttribute(mVariableAttribute);
     CppSyntaxer::resetState();
 
@@ -313,6 +302,7 @@ void CppSyntaxer::procDocstring()
             if (mRun+1<mLineSize && mLine[mRun+1] == '/') {
                 if (isWord)
                     break;
+                mRange.blockEvents.append({mRun, false, CodeBlockKind::Comment});
                 mRun += 2;
                 mRange.state = RangeState::rsUnknown;
                 break;
@@ -345,6 +335,7 @@ void CppSyntaxer::procAnsiCStyleComment()
             if (mRun+1<mLineSize && mLine[mRun+1] == '/') {
                 if (isWord)
                     break;
+                mRange.blockEvents.append({mRun, false, CodeBlockKind::Comment});
                 mRun += 2;
                 if (mRange.state == RangeState::rsDirectiveComment &&
                             mRun<mLineSize && mLine[mRun]!='\r' && mLine[mRun]!='\n') {
@@ -406,6 +397,7 @@ void CppSyntaxer::procBraceClose()
     } else {
         mRange.blockEnded++ ;
     }
+    mRange.blockEvents.append({mRun - 1, false});
     popIndents(IndentType::Block);
 }
 
@@ -419,6 +411,7 @@ void CppSyntaxer::procBraceOpen()
     mRange.braceLevel += 1;
     mRange.blockLevel += 1;
     mRange.blockStarted++;
+    mRange.blockEvents.append({mRun - 1, true});
     if (mRange.getLastIndentType() == IndentType::Statement) {
         // if last indent is started by 'if' 'for' etc
         // just replace it
@@ -454,11 +447,12 @@ void CppSyntaxer::procComma()
 
 void CppSyntaxer::procDirective()
 {
-    QString preContents = mLine.left(mRun).trimmed();
-    if (!preContents.isEmpty()) { // '#' is not first non-space char on the line, treat it as an invalid char
-       mTokenId = TokenId::Unknown;
-       mRun+=1;
-       return;
+    for (int i = 0; i < mRun; ++i) {
+        if (!isSpaceChar(mLine[i])) { // '#' is not first non-space char on the line, treat it as an invalid char
+            mTokenId = TokenId::Unknown;
+            mRun+=1;
+            return;
+        }
     }
     mTokenId = TokenId::Directive;
     mRun+=1;
@@ -467,30 +461,32 @@ void CppSyntaxer::procDirective()
         mRun+=1;
     }
 
-    QString directive;
-    while (mRun < mLineSize && isIdentChar(mLine[mRun])) {
-        directive+=mLine[mRun];
+    int directiveStart = mRun;
+    while (mRun < mLineSize && isIdentChar(mLine[mRun]))
         mRun+=1;
-    }
-    if (directive == "define") {
+    QStringView directive(mLine.constData() + directiveStart, mRun - directiveStart);
+    if (directive == QStringView(u"define")) {
         mRange.state = RangeState::rsDefineIdentifier;
     } else {
         mRange.state = RangeState::rsUnknown;
-        if (directive=="if"
-                ||  directive=="ifdef"
-                ||  directive=="ifndef"
-                ) {
+        if (directive == QStringView(u"if")
+                || directive == QStringView(u"ifdef")
+                || directive == QStringView(u"ifndef")) {
             mRange.blockLevel++;
             mRange.blockStarted=1;
-        } else if (directive=="else"
-                   ||  directive=="elif"
-                   ||  directive=="elifdef"
-                   ||  directive=="elifndef") {
+            mRange.blockEvents.append({-1, true, CodeBlockKind::Preprocessor});
+        } else if (directive == QStringView(u"else")
+                   || directive == QStringView(u"elif")
+                   || directive == QStringView(u"elifdef")
+                   || directive == QStringView(u"elifndef")) {
             mRange.blockStarted=1;
             mRange.blockEnded=1;
-        } else if (directive=="endif") {
+            mRange.blockEvents.append({0, false, CodeBlockKind::Preprocessor});
+            mRange.blockEvents.append({-1, true, CodeBlockKind::Preprocessor});
+        } else if (directive == QStringView(u"endif")) {
             mRange.blockLevel--;
             mRange.blockEnded=1;
+            mRange.blockEvents.append({-1, false, CodeBlockKind::Preprocessor});
         }
     }
 }
@@ -523,6 +519,7 @@ void CppSyntaxer::procDefineRemaining()
                     mRange.state = RangeState::rsUnknown;
                     return;
                 case '*': // might be embeded only
+                    mRange.blockEvents.append({mRun, true, CodeBlockKind::Comment});
                     mRange.state = RangeState::rsDirectiveComment;
                     return;
                 }
@@ -551,6 +548,7 @@ void CppSyntaxer::procDirectiveEnd()
                     mRange.state = RangeState::rsUnknown;
                     return;
                 case '*': // might be embeded only
+                    mRange.blockEvents.append({mRun, true, CodeBlockKind::Comment});
                     mRange.state = RangeState::rsDirectiveComment;
                     return;
                 }
@@ -987,7 +985,7 @@ void CppSyntaxer::procQuestion()
 void CppSyntaxer::procRawString()
 {
     if (mRange.state == RangeState::rsRawStringStart) {
-        QString rawStringInitialDCharSeq;
+        int delimiterStart = mRun;
         mRange.initialDCharSeq = "";
         mTokenId = TokenId::RawStringStart;
         while (mRun<mLineSize) {
@@ -997,12 +995,11 @@ void CppSyntaxer::procRawString()
             }
             if (mLine[mRun].unicode()=='(') {
                 mRange.state = RangeState::rsRawStringNotEscaping;
-                mRange.initialDCharSeq = rawStringInitialDCharSeq;
+                mRange.initialDCharSeq = mLine.mid(delimiterStart, mRun - delimiterStart);
                 mTokenId = TokenId::RawStringStart;
                 mRun++;
                 return;
             }
-            rawStringInitialDCharSeq += mLine[mRun];
             mRun++;
         }
     } else if (mRange.state == RangeState::rsRawStringNotEscaping) {
@@ -1012,12 +1009,14 @@ void CppSyntaxer::procRawString()
             case ' ':
             case '\t':
                 return;
-            case ')':
-                if (mRun+mRange.initialDCharSeq.length()+1<mLineSize
-                        && mLine.mid(mRun+1,mRange.initialDCharSeq.length()) == mRange.initialDCharSeq
-                        && mLine[mRun+1+mRange.initialDCharSeq.length()] == '\"') {
+            case ')': {
+                int delimiterLength = mRange.initialDCharSeq.length();
+                if (mRun+delimiterLength+1<mLineSize
+                        && QStringView(mLine.constData() + mRun + 1, delimiterLength)
+                            == QStringView(mRange.initialDCharSeq)
+                        && mLine[mRun+1+delimiterLength] == '\"') {
                     if (mRun==mTokenPos) {
-                        mRun = mRun+mRange.initialDCharSeq.length()+1;
+                        mRun = mRun+delimiterLength+1;
                         mTokenId = TokenId::RawStringEnd;
                         mRange.state = RangeState::rsUnknown;
                         mRun++;
@@ -1026,6 +1025,7 @@ void CppSyntaxer::procRawString()
                     return;
                 }
                 break;
+            }
             }
             mRun++;
         }
@@ -1077,6 +1077,7 @@ void CppSyntaxer::procSlash()
             return;
         case '*': // C style comment
             mTokenId = TokenId::Comment;
+            mRange.blockEvents.append({mRun, true, CodeBlockKind::Comment});
             if (mRange.state == RangeState::rsDirective) {
                 mRange.state = RangeState::rsDirectiveComment;
             } else {
@@ -1235,6 +1236,71 @@ void CppSyntaxer::procStringEscapeSeq()
         mRange.state = RangeState::rsChar;
 }
 
+int CppSyntaxer::stringFormatSpecifierEnd(int start) const
+{
+    if (start >= mLineSize || mLine[start] != '%' || start + 1 >= mLineSize)
+        return start;
+    int i = start + 1;
+    if (mLine[i] == '%')
+        return i + 1;
+    auto consumeDigits = [this, &i] {
+        while (i < mLineSize && mLine[i].isDigit())
+            ++i;
+    };
+    int argumentStart = i;
+    consumeDigits();
+    if (i < mLineSize && mLine[i] == '$') {
+        if (i == argumentStart)
+            return start;
+        ++i;
+    } else {
+        i = argumentStart;
+    }
+    static const QLatin1String flags("-+ #0'");
+    while (i < mLineSize && flags.contains(mLine[i]))
+        ++i;
+    if (i < mLineSize && mLine[i] == '*') {
+        ++i;
+        int widthArgumentStart = i;
+        consumeDigits();
+        if (i < mLineSize && mLine[i] == '$') {
+            if (i == widthArgumentStart)
+                return start;
+            ++i;
+        }
+    } else {
+        consumeDigits();
+    }
+    if (i < mLineSize && mLine[i] == '.') {
+        ++i;
+        if (i < mLineSize && mLine[i] == '*') {
+            ++i;
+            int precisionArgumentStart = i;
+            consumeDigits();
+            if (i < mLineSize && mLine[i] == '$') {
+                if (i == precisionArgumentStart)
+                    return start;
+                ++i;
+            }
+        } else {
+            consumeDigits();
+        }
+    }
+    QStringView remaining(mLine.constData() + i, mLineSize - i);
+    if (remaining.startsWith(QStringView(u"hh"))
+            || remaining.startsWith(QStringView(u"ll"))
+            || remaining.startsWith(QStringView(u"I32"))
+            || remaining.startsWith(QStringView(u"I64"))) {
+        i += remaining.startsWith(QStringView(u"I32"))
+                || remaining.startsWith(QStringView(u"I64")) ? 3 : 2;
+    } else if (i < mLineSize && QLatin1String("hlqjzZtLIw").contains(mLine[i])) {
+        ++i;
+    }
+    if (i >= mLineSize || !QLatin1String("diouxXfFeEgGaAcspnmbBCS").contains(mLine[i]))
+        return start;
+    return i + 1;
+}
+
 void CppSyntaxer::procString() {
     Q_ASSERT(mRun < mLineSize);
     mTokenId = TokenId::String;
@@ -1245,6 +1311,12 @@ void CppSyntaxer::procString() {
     } else if (isIdentStartChar(mLine[mRun])) {
         while (mRun < mLineSize && isIdentChar(mLine[mRun]))
             mRun++;
+        return;
+    }
+    int formatEnd = stringFormatSpecifierEnd(mRun);
+    if (formatEnd > mRun) {
+        mTokenId = TokenId::StringFormatSpecifier;
+        mRun = formatEnd;
         return;
     }
     while (mRun < mLineSize) {
@@ -1258,6 +1330,8 @@ void CppSyntaxer::procString() {
                 mRange.state = RangeState::rsStringEscapeSeq;
                 return;
             }
+        } else if (mLine[mRun]=='%' && stringFormatSpecifierEnd(mRun) > mRun) {
+            return;
         } else if (isIdentStartChar(mLine[mRun])) {
             return;
         }
@@ -1481,7 +1555,11 @@ void CppSyntaxer::setHandleLastBackSlash(bool newHandleLastBackSlash)
 
 PSyntaxer CppSyntaxer::createInstance() const
 {
-    return std::make_shared<CppSyntaxer>();
+    auto result = std::make_shared<CppSyntaxer>();
+    copySettingsTo(result.get());
+    result->mCustomTypeKeywords = mCustomTypeKeywords;
+    result->mHandleLastBackSlash = mHandleLastBackSlash;
+    return result;
 }
 
 const QSet<QString> &CppSyntaxer::customTypeKeywords() const
@@ -1593,6 +1671,8 @@ const PTokenAttribute &CppSyntaxer::getTokenAttribute() const
         return mStringAttribute;
     case TokenId::StringEscapeSeq:
         return mStringEscapeSequenceAttribute;
+    case TokenId::StringFormatSpecifier:
+        return mStringFormatSpecifierAttribute;
     case TokenId::RawStringStart:
     case TokenId::RawStringNotEscaping:
     case TokenId::RawStringEnd:
@@ -1609,6 +1689,50 @@ const PTokenAttribute &CppSyntaxer::getTokenAttribute() const
         return mWhitespaceAttribute;
     default:
         return mInvalidAttribute;
+    }
+}
+
+TokenType CppSyntaxer::getTokenType() const
+{
+    if ((mRange.state == RangeState::rsDefineRemaining
+         || mRange.stateBeforeLastToken == RangeState::rsDefineRemaining)
+            && mTokenId == TokenId::Directive)
+        return TokenType::Default;
+    switch (mTokenId) {
+    case TokenId::Comment:
+        return TokenType::Comment;
+    case TokenId::Directive:
+        return TokenType::Preprocessor;
+    case TokenId::Identifier:
+        return TokenType::Identifier;
+    case TokenId::Keyword:
+        return TokenType::Keyword;
+    case TokenId::DecInteger:
+    case TokenId::Float:
+    case TokenId::HexFloat:
+    case TokenId::HexInteger:
+    case TokenId::OctInteger:
+    case TokenId::BinInteger:
+        return TokenType::Number;
+    case TokenId::Space:
+    case TokenId::SpaceAfterBackSlash:
+        return TokenType::Space;
+    case TokenId::String:
+    case TokenId::StringEscapeSeq:
+    case TokenId::StringFormatSpecifier:
+    case TokenId::RawStringStart:
+    case TokenId::RawStringNotEscaping:
+    case TokenId::RawStringEnd:
+        return TokenType::String;
+    case TokenId::Char:
+        return TokenType::Character;
+    case TokenId::Symbol:
+    case TokenId::LastBackSlash:
+        return TokenType::Symbol;
+    case TokenId::Unknown:
+        return TokenType::Error;
+    default:
+        return TokenType::Default;
     }
 }
 
@@ -1739,7 +1863,7 @@ void CppSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSeq
     mRun = 0;
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
-    mRange.blockEndedLastLine = 0;
+    mRange.blockEvents.clear();
 
     mRange.hasTrailingSpaces = false;
     mLastKeyword="";
@@ -1797,10 +1921,7 @@ void CppSyntaxer::setState(const PSyntaxState& rangeState)
 {
     std::shared_ptr<CppSyntaxState> cppState = std::dynamic_pointer_cast<CppSyntaxState>(rangeState);
     if (!cppState) {
-        // A line that was never parsed has no state, and a state created by
-        // another syntaxer does not cast to CppSyntaxState. Both used to be
-        // dereferenced unconditionally, so any code path that stops filling
-        // every line's state (or a caller of this library) crashed here.
+        // no usable predecessor state (e.g. line never parsed): start over
         resetState();
         return;
     }
@@ -1817,7 +1938,6 @@ void CppSyntaxer::resetState()
     mRange.blockLevel = 0;
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
-    mRange.blockEndedLastLine = 0;
     mRange.indents.clear();
     mRange.lastUnindent=IndentInfo{IndentType::None,0, ""};
     mRange.hasTrailingSpaces = false;

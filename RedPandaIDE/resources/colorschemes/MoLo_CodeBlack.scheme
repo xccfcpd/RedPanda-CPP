@@ -7,7 +7,7 @@
         "underlined": false
     },
     "Active Line": {
-        "background": "#ff000000",
+        "background": "#ff303030",
         "bold": false,
         "italic": false,
         "strikeout": false,
@@ -151,6 +151,13 @@
     "Local Variable": {
         "bold": false,
         "foreground": "#ff55c3fe",
+        "italic": false,
+        "strikeout": false,
+        "underlined": false
+    },
+    "Format specifiers": {
+        "bold": false,
+        "foreground": "#ffebebeb",
         "italic": false,
         "strikeout": false,
         "underlined": false

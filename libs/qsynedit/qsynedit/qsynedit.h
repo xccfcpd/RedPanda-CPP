@@ -21,17 +21,24 @@
 #include <QCursor>
 #include <QDateTime>
 #include <QFrame>
+#include <QColor>
+#include <QSet>
+#include <QVector>
 #include <QStringList>
 #include <QTimer>
 #include <QElapsedTimer>
 #include <QWidget>
 #include <QFile>
-#include <QSet>
+#include <QWaitCondition>
+#include <functional>
 #include "gutter.h"
 #include "codefolding.h"
+#include "document.h"
+#include "glyphcalculator.h"
+#include "rowindex.h"
 #include "types.h"
 #include "keystrokes.h"
-#include "searcher/baseseacher.h"
+#include "searcher/documentsearchsession.h"
 #include "syntaxer/syntaxer.h"
 #include "formatter/formatter.h"
 
@@ -79,6 +86,7 @@ enum class EditorOption {
     ShowInnerSpaces =       0x00800000,
     ShowLineBreaks =        0x01000000,
     ForceMonospace =        0x02000000,
+    WordWrap =              0x04000000, //wrap long lines at the viewport's text width (per-view; disables horizontal scrolling)
 };
 
 Q_DECLARE_FLAGS(EditorOptions, EditorOption)
@@ -97,6 +105,13 @@ using SearchMatchedProc = std::function<SearchAction(const QString& sFound,
     const QString& sReplace, const CharPos& pos, int wordLen)>;
 using SearchConfirmAroundProc = std::function<bool ()>;
 
+struct ReplacementResult {
+    CharPos caret;
+    CharPos selectionBegin;
+    CharPos selectionEnd;
+    CharPos scopeEnd;
+};
+
 struct GlyphPostionsListCache {
     QString str;
     QList<int> glyphCharList;
@@ -104,12 +119,72 @@ struct GlyphPostionsListCache {
     int strWidth;
 };
 
+/**
+ * @brief font-dependent per-line display metrics
+ *
+ * Computed lazily (at paint time with the styled per-token fonts, or on
+ * demand with the view's base font) and cached by the view, keyed by the
+ * document line's seq. The document only holds font-independent data.
+ */
+// word-wrap layout of one buffer line: the line is broken into
+// segmentStartChars.size() display segments. Both lists are parallel;
+// segmentStartXs are the segments' absolute start x in the line's glyph
+// space (with per-token styled fonts, so painting and wrapping agree).
+struct WrapLayout {
+    QList<int> segmentStartChars;   // first entry is always 0
+    QList<int> segmentStartXs;      // parallel to segmentStartChars
+    // per-glyph pixel positions with the SAME (styled) measurement as the
+    // segment boundaries, so caret x positions never depend on whether the
+    // painter has run: no base-font/styled-font mismatch
+    QList<int> glyphStartXList;
+    int totalWidth = 0;
+    // true = computed with the base (unstyled) font (short path);
+    // false = exact per-token styled metrics (long path or painter writeback)
+    bool isTemp = true;
+};
+
+// a batch of background-computed wrap layouts, posted to the view by a
+// WrapLayoutJob. contentVersion lets the view reject results for lines
+// that were edited after the job started.
+struct WrapLayoutBatch {
+    int generation = 0;
+    int contentVersion = 0;
+    PDocument document;
+    QHash<size_t, WrapLayout> layouts;
+    // seq -> line index at compute time (validated against the seq when
+    // applied, since lines may have shifted since)
+    QHash<size_t, int> lines;
+    bool finished = false;
+    // the job aborted early because the document was modified mid-computation:
+    // a pure control signal (no layouts delivered), the view must reschedule
+    bool aborted = false;
+};
+
+class WrapLayoutJob;
+// shared between the view and its in-flight WrapLayoutJobs: the view's
+// destructor sets viewDead (cancel) and then waits on jobsDone for the
+// workers to exit (cancel-and-join), so no worker ever outlives the view
+struct WrapJobSharedState {
+    QMutex mutex;
+    QWaitCondition jobsDone;
+    bool viewDead = false;
+    int jobsInFlight = 0;
+    int latestGeneration = -1;
+    // document contentVersion at the last schedule: a job started before a
+    // content change is doomed to abort early, so a new schedule must not be
+    // deduplicated against it
+    int latestContentVersion = -1;
+};
+using PWrapJobSharedState = std::shared_ptr<WrapJobSharedState>;
+
 
 class QSynEdit;
 using PSynEdit = std::shared_ptr<QSynEdit>;
 
 class TokenAttribute;
 using PTokenAttribute = std::shared_ptr<TokenAttribute>;
+using PaintHighlightTokensPreparer = std::function<void(int, PaintHighlightTokenList&)>;
+
 class Document;
 using PDocument = std::shared_ptr<Document>;
 struct SyntaxState;
@@ -132,6 +207,7 @@ public:
         NonSpaceChar
     };
     explicit QSynEdit(QWidget* parent=nullptr);
+    ~QSynEdit() override;
     QSynEdit(const QSynEdit&)=delete;
     QSynEdit& operator=(const QSynEdit&)=delete;
 
@@ -147,60 +223,86 @@ public:
      * @brief displayX
      * @return
      */
-    DisplayCoord displayXY() const {
-        return bufferToDisplayPos(caretXY());
+    VisualPos displayXY() const {
+        return bufferToDisplayPos(caretPos());
     }
     int displayX() const {
         return displayXY().x;
     }
     int displayY() const {
-        return displayXY().row;
+        return displayXY().y;
     }
-    CharPos caretXY() const {
-        return CharPos{caretX(),caretY()};
+    CharPos caretPos() const {
+        return CharPos{caretCh(),caretLine()};
     }
-    int caretX() const {
-        return mCaretX;
+    int caretCh() const {
+        return mCaretCh;
     }
-    int caretY() const {
-        return mCaretY;
+    int caretLine() const {
+        return mCaretLine;
     }
 
     void invalidateGutter();
-    void invalidateGutterLine(int aLine);
+    void invalidateGutterLine(int line);
     void invalidateGutterLines(int startLine, int endLine);
 
     int yposToRow(int y) const {
-        return std::max(1, ((y + mTopPos) / mTextHeight) + 1 );
+        return std::max(0, (y + mTopPos) / mTextHeight);
     }
 
-    DisplayCoord pixelsToNearestGlyphPos(int aX, int aY) const;
-    DisplayCoord pixelsToGlyphPos(int aX, int aY) const;
-    QPoint displayCoordToPixels(const DisplayCoord& coord) const;
-    DisplayCoord bufferToDisplayPos(const CharPos& p) const;
-    CharPos displayToBufferPos(const DisplayCoord& p) const;
+    VisualPos pixelsToNearestGlyphPos(int x, int y) const;
+    VisualPos pixelsToGlyphPos(int x, int y) const;
+    QPoint displayCoordToPixels(const VisualPos& coord) const;
+    VisualPos bufferToDisplayPos(const CharPos& p) const;
+    CharPos displayToBufferPos(const VisualPos& p) const;
 
-    //normalized buffer coord operations
-//    ContentsCoord fromCharPos(const CharPos& p) const;
-//    ContentsCoord createNormalizedCharPos(int aChar,int aLine) const;
-//    QStringList getContents(const ContentsCoord& pStart,const ContentsCoord& pEnd);
-//    QString getJoinedContents(const ContentsCoord& pStart,const ContentsCoord& pEnd, const QString& joinStr);
-
-    int leftSpaces(const QString& line) const;
+    int leftSpaces(const QString& lineText) const;
     QString genSpaces(int charCount) const;
     int charToGlyphLeft(int line, int ch) const;
     int charToGlyphLeft(int line, const QString& s, int ch) const;
-    //int charToColumn(const QString& s, int aChar) const;
     int xposToGlyphStartChar(int line, int xpos) const;
     int xposToGlyphStartChar(int line, const QString& s, int xpos) const;
     int xposToGlyphLeft(int line, int xpos) const;
     //int xposToGlyphRight(int line, int xpos) const;
-    int stringWidth(const QString& line, int left) const;
-    int getLineIndent(const QString& line) const;
-    int rowToLine(int aRow) const;
-    int lineToRow(int aLine) const;
-    int foldRowToLine(int row) const;
-    int foldLineToRow(int line) const;
+    int stringWidth(const QString& lineText, int left) const;
+    // font-dependent line metrics (this view's font; cached per line):
+    int lineWidth(int line) const;
+    int lineWidth(int line, const QString &newText) const;
+    // -1: the longest line is unknown (metrics incomplete, e.g. right after
+    // a font change; re-established once the background layout sweep
+    // finishes)
+    int maxLineWidth() const;
+    QList<int> glyphStartXList(int line) const;
+    int glyphStartX(int line, int glyphIdx) const;
+    int glyphWidth(int line, int glyphIdx) const;
+    int glyphWidth(const QString &glyph, int left) const;
+    int xposToGlyphIndex(int line, int xpos) const;
+    int charToGlyphStartX(int line, int charPos) const;
+    int charToGlyphStartX(int line, const QString &newStr, int charPos) const;
+    int spaceWidth() const;
+    int getLineIndent(const QString& lineText) const;
+    int rowToLine(int row) const;
+    int lineToRow(int line) const;
+    // word-wrap segment mapping (when WordWrap is off, a line has exactly
+    // one segment and these reduce to rowToLine/lineToRow)
+    void rowToLineSegment(int row, int &line, int &segment) const;
+    int lineSegmentToRow(int line, int segment) const;
+    int wrapWidth() const;
+    int wrapSegmentCount(int line) const;
+    int wrapSegmentOfChar(int line, int ch) const;
+    int wrapSegmentEndChar(int line, int segment) const;
+    const WrapLayout &wrapLayout(int line) const;
+    // (line, char) <-> (line, segment, segment-relative pixel x):
+    // per-line conversions, no global-row computation
+    void charToSegmentCoord(int line, int ch, int &segment, int &x) const;
+    int segmentCoordToChar(int line, int segment, int x) const;
+    // segment stepping for window-relative navigation (used by the
+    // painter's row loops). Boundary contract: inputs are clamped to valid
+    // ranges first; the functions return false at the document start/end
+    // and leave the position at the clamped boundary segment; hidden
+    // (folded) lines are skipped
+    bool advanceLineSegment(int &line, int &segment) const;
+    bool retreatLineSegment(int &line, int &segment) const;
     void setDefaultKeystrokes();
     void setExtraKeystrokes();
     void invalidateLine(int line);
@@ -209,7 +311,7 @@ public:
     void invalidateRect(const QRect& rect);
     void invalidate();
     bool selAvail() const;
-    bool colSelAvail() const;
+    bool hasSelContent() const;
     QString wordAtCursor() const;
     QString tokenAt(const CharPos& XY) const;
 
@@ -228,7 +330,7 @@ public:
     CharPos getTokenBegin(const CharPos& pos) const;
     CharPos getTokenEnd(const CharPos& pos) const;
 
-    CharPos prevWordBegin(CharPos) const;
+    CharPos prevWordBegin(CharPos pos) const;
     CharPos prevWordEnd(const CharPos &pos) const;
     CharPos nextWordBegin(const CharPos & pos) const;
     CharPos nextWordEnd(const CharPos &pos) const;
@@ -243,14 +345,14 @@ public:
     //Caret
     void showCaret();
     void hideCaret();
-    void setCaretX(int ch) {
-        setCaretXY({ch,mCaretY});
+    void setCaretCh(int ch) {
+        setCaretPos({ch,mCaretLine});
     }
-    void setCaretY(int line) {
-        setCaretXY({mCaretX,line});
+    void setCaretLine(int line) {
+        setCaretPos({mCaretCh,line});
     }
-    void setCaretXY(const CharPos& pos);
-    void setCaretXYCentered(const CharPos& pos);
+    void setCaretPos(const CharPos& pos);
+    void setCaretPosCentered(const CharPos& pos);
     void setCaretAndSelection(const CharPos& posCaret,
                               const CharPos& posSelBegin,
                               const CharPos& posSelEnd);
@@ -262,7 +364,6 @@ public:
     void collapseAll();
     void unCollpaseAll();
     void uncollapseAroundLine(int line);
-    void uncollapseAroundLines(int startLine, int count);
     bool collapse(int fromLine, int toLine);
     bool uncollapase(int fromLine, int toLine);
 #ifdef QSYNEDIT_TEST
@@ -270,6 +371,12 @@ public:
     bool hasCodeBlock(int fromLine, int toLine) const; // for testing
     int subBlockCounts(int fromLine, int toLine) const;
     bool isCollapsed(int fromLine, int toLine) const;
+    // (fromLine, toLine, collapsed) snapshot of the whole fold list, for
+    // differential tests of partialScanCodeBlocks()
+    QList<std::tuple<int,int,bool>> foldRangesForTest() const;
+    // full (non-incremental) fold rescan, as the reference for
+    // partialScanCodeBlocks()
+    void fullRescanCodeBlocksForTest() { rescanCodeBlocks(); }
 #endif
     PCodeBlock foldHidesLine(int line);
     void setSelLength(int len);
@@ -277,29 +384,30 @@ public:
 
     void replaceLine(int line, const QString& lineText) { processCommand(EditCommand::ReplaceLine, line, lineText);};
 
-    int searchReplace(const QString& sSearch, const QString& sReplace,
+    int searchReplace(const QString& searchText, const QString& replaceWith,
                       const CharPos & scopeBegin,
                       const CharPos & scopeEnd,
                       CharPos& newScopeEnd,
                       SearchOptions options,
                Searcher *searchEngine,  SearchMatchedProc matchedCallback = nullptr,
                       SearchConfirmAroundProc confirmAroundCallback = nullptr);
+    std::optional<ReplacementResult> replaceMatch(
+            const DocumentMatch &match, const QString &replacement);
+    int replaceAll(DocumentSearchSession &session, const QString &replacement);
 
     int maxScrollWidth() const;
     int maxScrollHeight() const;
 
-    bool getTokenAttriAtRowCol(const CharPos& pos, QString& token,
-      PTokenAttribute& attri) const;
-    bool getTokenAttriAtRowCol(const CharPos& pos, QString& token,
-      PTokenAttribute& attri, PSyntaxState &syntaxState) const;
-    bool getTokenAttriAtRowCol(const CharPos& pos, QString& token,
-      int &start, PTokenAttribute& attri) const;
-    bool getTokenAttriAtRowCol(const CharPos& pos, QString& token,
-      int &start, PTokenAttribute& attri, PSyntaxState &syntaxState) const;
-
-    void getTokenAttriList(int line, QStringList &lstToken, QList<int> &lstPos, QList<PTokenAttribute> lstAttri) const;
-    QSet<int> getTokenBorders(int line) const;
-
+    bool getTokenAttr(const CharPos& pos, QString& token,
+      PTokenAttribute& attr, TokenType *tokenType = nullptr) const;
+    bool getTokenAttr(const CharPos& pos, QString& token,
+      PTokenAttribute& attr, PSyntaxState &syntaxState,
+      TokenType *tokenType = nullptr) const;
+    bool getTokenAttr(const CharPos& pos, QString& token,
+      int &start, PTokenAttribute& attr, TokenType *tokenType = nullptr) const;
+    bool getTokenAttr(const CharPos& pos, QString& token,
+      int &start, PTokenAttribute& attr, PSyntaxState &syntaxState,
+      TokenType *tokenType = nullptr) const;
     void beginEditing();
     void endEditing();
     bool editing() const {return mEditingCount!=0;} // for testing
@@ -307,7 +415,7 @@ public:
     void addLeftTopToUndo();
     void addSelectionToUndo();
 
-    void processCommand(EditCommand Command, QVariant data=QVariant(),QVariant data2=QVariant());
+    void processCommand(EditCommand command, QVariant commandData=QVariant(),QVariant extraCommandData=QVariant());
 
 
     //Commands
@@ -343,14 +451,16 @@ public:
     QStringList content();
     QString text();
 
-    CharPos ensureCharPosValid(const CharPos& coord) const;
+    CharPos ensureCharPosValid(const CharPos& pos) const;
+    CharPos ensureCaretPosValid(const CharPos& pos) const;
     bool validLine(int line) const;
     bool validInDoc(int line, int ch) const;
+    bool validCaretPos(const CharPos &pos) const;
     bool validInDoc(const CharPos& pos) const { return validInDoc(pos.line, pos.ch); }
     bool validGlyphStart(const CharPos& pos) const;
-    bool getPositionOfMouse(CharPos& aPos) const;
+    bool getPositionOfMouse(CharPos& pos) const;
     bool getLineOfMouse(int& line) const;
-    bool pointToCharLine(const QPoint& point, CharPos& coord) const;
+    bool pointToCharLine(const QPoint& point, CharPos& pos) const;
     bool pointToLine(const QPoint& point, int& line) const;
     bool isIdentChar(const QChar& ch) const;
     bool isIdentStartChar(const QChar& ch) const;
@@ -366,8 +476,15 @@ public:
     bool isCaretVisible();
 
     // setter && getters
-    int topPos() const;
-    void setTopPos(int value);
+    // the anchor: (line, segment) of the content at the viewport top.
+    // This is the authoritative top-of-view state; use it for semantic
+    // positioning and persistence (pixel offsets are derived from it and
+    // are only stable within a session's mapping state)
+    int topLine() const;
+    int topSegment() const;
+    // scroll so that (line, segment) becomes the top row; out-of-range
+    // values are clamped, a folded-away line snaps to its fold start
+    void setTopLineSegment(int line, int segment);
 
     int linesInWindow() const;
 
@@ -383,7 +500,7 @@ public:
     void setSelBeginEnd(const CharPos &beginPos, const CharPos &endPos);
 
     SelectionMode activeSelectionMode() const;
-    void setActiveSelectionMode(const SelectionMode &Value);
+    void setActiveSelectionMode(const SelectionMode &value);
 
     int charWidth() const {
         return mCharWidth;
@@ -397,9 +514,9 @@ public:
     void setGutterWidth(int value);
 
     bool modified() const;
-    void setModified(bool Value, bool skipUndo=false);
+    void setModified(bool value, bool skipUndo=false);
 
-    const PConstSyntaxer syntaxer() const;
+    PConstSyntaxer syntaxer() const;
     void setSyntaxer(const PSyntaxer &syntaxer);
 
     bool useCodeFolding() const;
@@ -416,11 +533,29 @@ public:
 
     bool findLineTextBySeq(size_t lineSeq, QString& text) const;
 
-    const std::shared_ptr<const Document> document() const;
+    PDocument document() const;
+    /**
+     * @brief attach this view to a (possibly shared) document.
+     *
+     * The view's per-view state is reset: caret/selection to the document
+     * begin, scroll to top-left, fold ranges rebuilt. The undo/redo
+     * histories belong to the document and are inherited as-is; the view's
+     * modified status is synced from the shared undo state.
+     * The document keeps the font it was constructed with; views sharing a
+     * document must use the same font metrics until line metrics move out
+     * of Document.
+     */
+    void setDocument(const PDocument &document);
 
     void loadFromFile(const QString& filename, const QByteArray& encoding, QByteArray& realEncoding);
-    void setContent(const QString& text);
-    void setContent(const QStringList& text);
+    // Undoable whole-content replacement: preserve the initiating view's
+    // caret/top anchor and other views' caret/selection coordinates.
+    void replaceContent(const QString& newContent);
+    // load-style full reset: replaces the whole document content, resets
+    // the view state and clears the undo history (NOT an undoable edit,
+    // and does not mark the document modified).
+    void loadContent(const QString& text);
+    void loadContent(const QStringList& text);
 
     // True when the current document is too large to be lexed as a whole.
     // In this mode the editor skips the full-document syntax scan (one syntax
@@ -434,12 +569,11 @@ public:
     int selCount() const;
 
     QStringList getContent(CharPos startPos, CharPos endPos, SelectionMode mode) const;
-    void reparseDocument();
 
     QString lineBreak() const;
 
     EditorOptions getOptions() const;
-    void setOptions(const EditorOptions &Value);
+    void setOptions(const EditorOptions &value);
 
     int tabSize() const;
     void setTabSize(int tabSize);
@@ -517,6 +651,8 @@ public:
 
     const PFormatter &formatter() const;
     void setFormatter(const PFormatter &newFormatter);
+
+    void setPaintHighlightTokensPreparer(PaintHighlightTokensPreparer preparer);
 signals:
     void linesDeleted(int firstLine, int count);
     void linesInserted(int firstLine, int count);
@@ -534,23 +670,18 @@ signals:
     void changed();
     void gutterClicked(Qt::MouseButton button, int x, int y, int line);
     void statusChanged(QSynedit::StatusChanges changes);
-    void tabSizeChanged();
 #ifdef QSYNEDIT_TEST
     void foldsRescaned(); // for test
     void linesReparesd(int start, int count);
 #endif
 protected:
-    virtual bool onGetSpecialLineColors(int Line,
+    virtual bool onGetSpecialLineColors(int line,
          QColor& foreground, QColor& backgroundColor) ;
-    virtual void onGetEditingAreas(int Line, EditingAreaList& areaList);
-    virtual void onGutterGetText(int aLine, QString& aText);
-    virtual void onGutterPaint(QPainter& painter, int aLine, int X, int Y);
+    virtual void onGetEditingAreas(int line, EditingAreaList& areaList);
+    virtual void onGutterGetText(int line, QString& text);
+    virtual void onGutterPaint(QPainter& painter, int line, int x, int y);
     virtual void onPaint(QPainter& painter);
-    virtual void onPreparePaintHighlightToken(int line,
-            int aChar, const QString& token, PTokenAttribute attr,
-            FontStyles& style, QColor& foreground, QColor& background);
 protected:
-    void replaceAll(const QString& text);
     int clientWidth() const;
     int clientHeight() const;
     int clientTop() const;
@@ -569,9 +700,39 @@ protected:
     void setStatusChanged(StatusChanges changes);
 
 private:
+    // pixel-level scroll entry: internal use (scrollbar, smooth scrolling,
+    // undo LeftTop). Semantic positioning goes through setTopLineSegment
+    int topPos() const;
+    void setTopPos(int value);
+    // derive the anchor (mTopLine/mTopSegment) from mTopPos via the row
+    // index; called after every mTopPos change that did not come from the
+    // anchor itself
+    void deriveAnchorFromTopPos();
+    // recompute mTopPos from the anchor via the row index, keeping the
+    // sub-pixel offset; clamps to the scroll range and re-derives the
+    // anchor if clamped
+    void recalcTopPosFromAnchor();
+    // apply a mid-batch setTopLineSegment intent recorded in
+    // mPendingTopLine/mPendingTopSegment at the outermost
+    // endInternalChanges, when the row index and fold states are current
+    void applyPendingTopAnchor();
+    // resolve deferred top-anchor and caret-visibility intents at the
+    // outermost endInternalChanges
+    void flushDeferredViewState();
+    // window row of (line, segment) relative to the anchor, walked from it
+    // (exact under any mapping state, no row-index query). Capped at
+    // ±(mLinesInWindow+2): positions outside the window need no repaint,
+    // and the cap's sign tells which side they're on
+    int windowRowOfLineSegment(int line, int segment) const;
+    // for rare events that rebuild the whole line->row mapping (word wrap
+    // toggle, font metrics change): keep the content at the viewport top
+    // stable by preserving the anchor (clamping it into the new mapping's
+    // valid range) and re-deriving mTopPos from it
+    void adjustTopPosToAnchor();
     int calcLineAlignedTopPos(int currentValue, bool passFirstLine);
     void ensureLineAlignedWithTop(void);
-    void computeCaret();
+    void computeCaret(const QPoint &point);
+    bool shouldStartDrag(const QPoint &point) const;
     void computeScroll(bool isDragging);
     void selCurrentToken();
     void selTokenAt(const CharPos &pos);
@@ -581,13 +742,13 @@ private:
     void doSetSelText(const QString& value);
 
     void updateLastCaretX();
-    void ensureCaretVisible(bool ForceToMiddle=false);
+    void ensureCaretVisible(bool forceToMiddle=false);
     void scrollWindow(int dx,int dy);
-    void setCaretDisplayXY(const DisplayCoord& aPos, bool ensureCaretVisible = true);
+    void setCaretDisplayXY(const VisualPos& pos, bool ensureCaretVisible = true);
     void internalSetSelBegin(const CharPos &value);
     void internalSetSelEnd(const CharPos &value);
-    void internalSetCaretXY(CharPos value, bool ensureVisible = true);
-    void internalSetCaretX(int value);
+    void internalSetCaretPos(CharPos value, bool ensureVisible = true);
+    void internalSetCaretCh(int value);
     void notifyStatusChange(StatusChanges changes);
     void updateHScrollbar();
     void doUpdateHScrollbar();
@@ -596,20 +757,59 @@ private:
     void updateCaret();
     void recalcCharExtent();
     void updateModifiedStatusForUndoRedo();
-    int reparseLines(int startLine, int endLine, bool toDocumentEnd);
-    //void reparseLine(int line);
+    void onDocumentModifiedChanged();
     void uncollapse(const PCodeBlock &foldRange);
     void collapse(const PCodeBlock &foldRange);
     void processCodeBlocksOnLinesInserted(int line, int count);
     void processFoldsOnLinesDeleted(int line, int count);
     void processFoldsOnLineMoved(int from, int to);
     void rescanCodeBlocks(); // rescan for folds
-    void internalScanCodeBlocks();
-    PCodeBlock foldStartAtLine(int Line) const;
+    /**
+     * @brief local variant of rescanCodeBlocks(): rebuilds the code-block
+     * pairing only from the edited region start `fromLine` up to the
+     * reparse stabilization line `reparseToLine`, reusing the old blocks
+     * before it (isomorphic to a full scan that stopped early), then
+     * patches the links of the frozen blocks below (see design doc 5.x).
+     */
+    void partialScanCodeBlocks(int fromLine, int reparseToLine);
+    // rebuild the row index's hidden flags from the fold ranges: unhide all,
+    // then hide the effective collapsed ranges (top-level collapsed blocks
+    // never overlap; the fold start line itself stays visible)
+    void syncFoldVisibility();
+    // marker-style caret/selection shift for views that did not initiate an
+    // edit (called from onDocumentContentChanged when mEditingCount==0)
+    void shiftCaretAndSelectionByChanges(const DocumentChangeSet &changes);
+    void clampCaretAndSelectionAfterFullReplacement();
+    // marker-style anchor shift (mirrors shiftPosByChange) for one document
+    // change; used for the initiating view's current or pending top anchor
+    void shiftAnchorByChange(const DocumentChange &change, int &line, int &segment);
+    void invalidateAllLineMetrics();
+    void compactLineMetrics();  // drop entries of deleted lines when the map grows
+    // word-wrap layout computation (view-side, lazily cached per line seq)
+    WrapLayout computeWrapLayout(int line) const;
+    bool lineVisibleForWrap(int line) const;
+    void scheduleWrapLayoutJob() const;
+    Q_INVOKABLE void onWrapLayoutBatch(const WrapLayoutBatch &batch);
+    // mark that the horizontal scrollbar needs a refresh once the longest-line
+    // width is valid; no temporary candidate may trigger an update
+    void noteMaxLineWidthDirty() const;
+    // longest-line bookkeeping for a freshly computed/accepted layout
+    void noteLineWidthKnown(size_t seq, int width) const;
+    // recompute the longest line using only cached layouts, then notify once
+    // if a valid result is available and an update is pending
+    void recomputeMaxLineWidthAndNotify() const;
+    void finalizeMaxLineWidth() const;
+    PCodeBlock foldStartAtLine(int line) const;
+    bool foldEndLineVisible(const PCodeBlock &block) const;
+    bool foldHasHiddenLines(const PCodeBlock &block) const;
+    QString foldDisplayText(const PCodeBlock &block, const QString &lineText) const;
+    CharPos documentPositionForFoldCaret(const CharPos &pos) const;
+    void normalizeVirtualCaretForEditing();
+    void expandCollapsedFoldsForChange(const DocumentChange &change);
     //QString substringByColumns(const QString& s, int startColumn, int& colLen);
     PCodeBlock foldAroundLine(int line);
     PCodeBlock foldAroundLineEx(int line, bool wantCollapsed, bool acceptFromLine, bool acceptToLine);
-    PCodeBlock checkFoldRange(const QVector<PCodeBlock> &blocksToCheck,int line, bool wantCollapsed, bool AcceptFromLine, bool AcceptToLine);
+    PCodeBlock checkFoldRange(const QVector<PCodeBlock> &blocksToCheck,int line, bool wantCollapsed, bool acceptFromLine, bool acceptToLine);
     PCodeBlock foldEndAtLine(int line);
     void paintCaret(QPainter& painter, const QRect rcClip);
     int textOffset() const;
@@ -621,7 +821,7 @@ private:
      */
     void moveCaretHorz(int deltaX, bool isSelection);
     void moveCaretVert(int deltaY, bool isSelection);
-    void moveCaretAndSelection(const CharPos& ptBefore, const CharPos& ptAfter,
+    void moveCaretAndSelection(const CharPos& before, const CharPos& after,
                                bool isSelection, bool ensureCaretVisible = true);
     void moveCaretToLineStart(bool isSelection);
     void moveCaretToLineEnd(bool isSelection, bool ensureCaretVisible = true);
@@ -631,8 +831,8 @@ private:
     void doGotoEditorEnd(bool isSelection);
     void doDeleteSelection();
     void doSetSelTextPrimitive(const QStringList& text);
-    void properSetLine(int line, const QString& sLineText, bool parseToEnd);
-    void properInsertLine(int line, const QString& sLineText, bool parseToEnd);
+    void properSetLine(int line, const QString& lineText, bool parseToEnd);
+    void properInsertLine(int line, const QString& lineText, bool parseToEnd);
     void properDeleteLines(int line, int count, bool parseToEnd);
     void properDeleteLine(int line, bool parseToEnd) { properDeleteLines(line, 1, parseToEnd); }
     void properInsertLines(int line, int count, bool parseToEnd);
@@ -649,12 +849,13 @@ private:
     void doDeleteText(CharPos startPos, CharPos endPos, SelectionMode mode);
     void doInsertText(const CharPos& pos, const QStringList& text, SelectionMode mode, int startLine, int endLine);
     void doInsertTextByNormalMode(CharPos pos, const QStringList& text);
-    void doInsertTextByColumnMode(const CharPos& pos, const QStringList& text, int startLine, int endLine);
+    void doInsertTextByColumnMode(const CharPos& pos, const QStringList& text, int startLine, int endLine,
+                                  QList<int> *insertPositions = nullptr);
 
     void doExpandSelection(const CharPos& pos);
     void doShrinkSelection(const CharPos& pos);
 
-    bool shouldInsertAfterCurrentLine(int line, const QString &newLineText, const QString &newLineText2, bool undoingItem) const;
+    bool shouldInsertAfterCurrentLine(int line, const QString &newLineText, const QString &newLineText2) const;
     bool shouldDeleteNextLine(int line, const QString &currentLineText, const QString &nextLineText) const;
     void calcEffectiveFromToLine(const CharPos &beginPos, const CharPos &endPos, int &fromLine, int &toLine);
 
@@ -696,7 +897,7 @@ private:
     void doBlockIndent();
     void doBlockUnindent();
     void internalInputStr(const QString& inputStr);
-    void internalClearAll();
+    void resetEditState();
     void doInputStr(const QString& chText);
     void doCutToClipboard();
     void doCopyToClipboard();
@@ -739,23 +940,23 @@ private:
                        SelectionMode changeSelectionMode,
                        size_t changeNumber,
                        bool undo);
+    void doUndoRedoContentReplacement(const PUndoItem &item, bool undo);
 
     QString getDisplayStringAtLine(int line) const;
-
-    void onLinesDeleted(int line, int count);
-    void onLinesInserted(int line, int count);
-    void onLineMoved(int from, int to);
 
     void addGroupUndoBreak();
     void addChangeToUndo(ChangeReason reason, const CharPos& start, const CharPos& end,
                  const QStringList& changeText, SelectionMode selMode);
 private slots:
-    void onMaxLineWidthChanged();
-    void updateHScrollBarLater();
+    void updateHScrollBarLater() const;
     void onBookMarkOptionsChanged();
     void onGutterChanged();
     void onLinesChanged();
     void onLinesChanging();
+    void onDocumentContentChanged(const DocumentChangeSet &changes, bool foldStateDirty, int reparseToLine,
+                                  bool fullContentReplacement);
+    void onDocumentSyntaxerChanged();
+    void onDocumentLinesReparsed(int startLine, int endLine);
     //void onRedoAdded();
     void onScrollTimeout();
     void onDraggingScrollTimeout();
@@ -772,16 +973,53 @@ private:
     int mEditingCount;
     bool mUseCodeFolding;
     bool mLargeFileMode = false;
+    // While > 0, line insertions/deletions made by the document are not
+    // reported through linesInserted()/linesDeleted(): the caller reports the
+    // lines that really appear or disappear itself (see the *WithoutReporting
+    // helpers and doMergeWithNextLine()).
+    int mSuppressLineSignals = 0;
     bool  mAlwaysShowCaret;
     CharPos mSelectionBegin;
     CharPos mSelectionEnd;
-    int mCaretX;
-    int mLastCaretColumn;
-    int mCaretY;
+    int mLastCaretX;
+    int mCaretCh;
+    int mCaretLine;
     int mCharWidth;
     QFont mFontDummy;
-    bool mMouseMoved;
+    // font-dependent line metrics, computed with this view's font and cached
+    // per line, keyed by the document line's seq (seqs follow lines through
+    // insert/delete/move, so cached entries stay attached to their line;
+    // SetLine invalidates the line's entry). See design doc 2.1 item 3.
+    GlyphCalculator mGlyphCalculator{QFont("monospace")};
+    mutable QHash<size_t, WrapLayout> mWrapLayouts;
+    // per-view row index: line/seg <-> global row mapping and fold
+    // visibility. Holds the same cache-or-1 segment estimates as
+    // mWrapLayouts (point-updated whenever a layout is computed or
+    // accepted); hidden flags mirror the effective collapsed fold ranges.
+    // All mapping queries are O(log N) tree operations; see
+    // docs/design/qsynedit/qsynedit-wordwrap-plan.md (batch B).
+    mutable RowIndex mRowIndex;
+    // shared with in-flight WrapLayoutJobs: the destructor marks the view
+    // dead, serialized with the jobs' result posting
+    PWrapJobSharedState mWrapJobState = std::make_shared<WrapJobSharedState>();
+    // background wrap-layout computation: generation invalidates whole
+    // batches (font/width/gutter changes); contentVersion rejects results
+    // for lines edited after a job started
+    int mWrapGeneration = 0;
+    int mWrapContentVersion = 0;
+    QHash<size_t, int> mWrapDirtySeqs;
+    // existing lines without a valid layout; scheduling consumes this set
+    // directly instead of rescanning the document
+    mutable QSet<size_t> mWrapMissingSeqs;
+    mutable bool mWrapAllComputed = false;
+    mutable size_t mMaxLineWidthSeq = 0;  // 0 = longest line unknown
+    // set when the max was adopted from a partial (still computing) cache:
+    // recompute from the complete cache once the sweep finishes
+    mutable bool mMaxLineWidthMaybeStale = false;
+    mutable bool mMaxLineWidthUpdatePending = false;
     QPoint mMouseOrigin;
+    int mMouseDownPreviousGlyphWidth;
+    int mMouseDownNextGlyphWidth;
 
     bool mInserting;
     PDocument mDocument;
@@ -794,7 +1032,28 @@ private:
     ScrollStyle mScrollBars;
     int mTextHeight;
     int mTopPos;
+    // anchor: the visible (line, segment) at the viewport's top row.
+    // The anchor is the authoritative top state; mTopPos is a derived
+    // pixel cache re-computed from it via the row index (see
+    // docs/design/qsynedit/qsynedit-wordwrap-plan.md)
+    int mTopLine = 0;
+    int mTopSegment = 0;
+    // mid-batch setTopLineSegment intent: changes before the command leave
+    // it untouched, while later changes shift it marker-style. Application
+    // waits for the outermost endInternalChanges. -1 = no pending intent.
+    int mPendingTopLine = -1;
+    int mPendingTopSegment = 0;
+    int mPendingTopChangeIndex = 0;
+    // set by resetEditState: the pending content replacement (load/clear)
+    // is not an edit, so onDocumentContentChanged must not marker-shift
+    // the anchor for its change set
+    bool mAnchorResetPending = false;
     PSyntaxer mSyntaxer;
+    // reparse ranges reported by Document::linesReparsed while a document
+    // batch is in flight; the repaint is deferred to onDocumentContentChanged
+    // (after the fold rescan). -1 = no pending range; end may be INT_MAX.
+    int mPendingReparseInvalidateStart = -1;
+    int mPendingReparseInvalidateEnd = -1;
     QColor mSelectedForeground;
     QColor mSelectedBackground;
     QColor mForegroundColor;
@@ -815,11 +1074,11 @@ private:
     int mWholeContentChangeStart = 0;
     bool mWholeContentChangeTracking = false;
     QPoint mMouseDownPos;
+    QElapsedTimer mMouseDownTime;
     EditCaretType mOverwriteCaret;
     EditCaretType  mInsertCaret;
     QPoint mCaretOffset;
     EditKeyStrokes mKeyStrokes;
-    bool mModified;
     QDateTime mLastModifyTime;
     double mLineSpacingFactor;
     SelectionMode mActiveSelectionMode; //mode of the active selection
@@ -844,8 +1103,8 @@ private:
     bool mUndoing;
     int mGutterWidth;
     //caret blink related
-    int m_blinkTimerId;
-    int m_blinkStatus;
+    int mBlinkTimerId;
+    int mBlinkStatus;
 
     QCursor mDefaultCursor;
 
@@ -862,10 +1121,13 @@ private:
     int mWheelAccumulatedDeltaY;
 
     PFormatter mFormatter;
+    PaintHighlightTokensPreparer mPaintHighlightTokensPreparer;
     GlyphPostionsListCache mGlyphPostionCacheForInputMethod;
     bool mDragging;
 
 friend class QSynEditPainter;
+friend class TestQSyneditCpp;
+friend class TestQSyneditDisplay;
 
 // QWidget interface
 protected:
@@ -902,4 +1164,5 @@ protected:
 }
 
 Q_DECLARE_METATYPE(QSynedit::StatusChanges);
+Q_DECLARE_METATYPE(QSynedit::WrapLayoutBatch);
 #endif // QSYNEDIT_H

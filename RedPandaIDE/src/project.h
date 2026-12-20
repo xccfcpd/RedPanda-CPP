@@ -63,11 +63,14 @@ struct ProjectModelNode {
 
 struct ProjectEditorLayout {
     QString filename;
-    int top;
+    int topLine;
+    int topSegment;
     int left;
     int caretX;
     int caretY;
     int order;
+    // -1 = not recorded (layouts saved by older versions)
+    int wordWrap = -1;
     bool isFocused;
     bool isOpen;
 };
@@ -261,7 +264,7 @@ public:
     void rebuildNodes();
     bool removeUnit(PProjectUnit& unit, bool doClose, bool removeFile = false);
     bool removeFolder(PProjectModelNode node);
-    void resetParserProjectFiles();
+    void reconfigureParser();
     void saveAll(); // save [Project] and  all [UnitX]
     void saveLayout(); // save all [UnitX]
     void saveOptions();

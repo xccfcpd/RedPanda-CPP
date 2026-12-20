@@ -23,7 +23,7 @@ namespace QSynedit {
 
 TextSyntaxer::TextSyntaxer()
 {
-    mTextAttribute = std::make_shared<TokenAttribute>(SYNS_AttrText, TokenType::Default);
+    mTextAttribute = std::make_shared<TokenAttribute>(SYNS_AttrText);
     addAttribute(mTextAttribute);
 }
 
@@ -89,6 +89,13 @@ const PTokenAttribute &TextSyntaxer::getTokenAttribute() const
     }
 }
 
+TokenType TextSyntaxer::getTokenType() const
+{
+    if (mTokenID == TokenId::Space)
+        return TokenType::Space;
+    return TokenType::Default;
+}
+
 int TextSyntaxer::getTokenPos()
 {
     return mTokenPos;
@@ -114,6 +121,7 @@ void TextSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSe
     mLineString = newLine;
     mLine = getNullTerminatedStringData(mLineString);
     mLineNumber = lineNumber;
+    mStringLen = newLine.size();
     mRun = 0;
     next();
 }
@@ -171,7 +179,9 @@ bool TextSyntaxer::needsLineState() const
 
 PSyntaxer TextSyntaxer::createInstance() const
 {
-    return std::make_shared<TextSyntaxer>();
+    auto result = std::make_shared<TextSyntaxer>();
+    copySettingsTo(result.get());
+    return result;
 }
 
 }

@@ -45,21 +45,21 @@ void QtSupportedHtmlExporter::setCreateHTMLFragment(bool createHTMLFragment)
     mCreateHTMLFragment = createHTMLFragment;
 }
 
-QString QtSupportedHtmlExporter::attriToCSS(PTokenAttribute attri)
+QString QtSupportedHtmlExporter::attrToCSS(const PaintHighlightToken &token)
 {
     QString result;
-    if (mUseBackground && attri->background().isValid())
-        result += "background-color: " + colorToHTML(attri->background()) + "; ";
-    if (attri->foreground().isValid())
-        result += "color: " + colorToHTML(attri->foreground()) + "; ";
+    if (mUseBackground && token.background.isValid())
+        result += "background-color: " + colorToHTML(token.background) + "; ";
+    if (token.foreground.isValid())
+        result += "color: " + colorToHTML(token.foreground) + "; ";
 
-    if (attri->styles().testFlag(FontStyle::fsBold))
+    if (token.style.testFlag(FontStyle::fsBold))
         result += "font-weight: bold; ";
-    if (attri->styles().testFlag(FontStyle::fsItalic))
+    if (token.style.testFlag(FontStyle::fsItalic))
         result += "font-style: italic; ";
-    if (attri->styles().testFlag(FontStyle::fsUnderline))
+    if (token.style.testFlag(FontStyle::fsUnderline))
         result += "text-decoration: underline; ";
-    if (attri->styles().testFlag(FontStyle::fsStrikeOut))
+    if (token.style.testFlag(FontStyle::fsStrikeOut))
         result += "text-decoration: line-through; ";
     return result;
 }
@@ -76,7 +76,7 @@ void QtSupportedHtmlExporter::formatAttributeDone(bool , bool , FontStyles )
 
 void QtSupportedHtmlExporter::formatAttributeInit(bool , bool , FontStyles )
 {
-    addData(QString("<span style=\"%1\">").arg(attriToCSS(mLastAttri)));
+    addData(QString("<span style=\"%1\">").arg(attrToCSS(mLastToken)));
 }
 
 void QtSupportedHtmlExporter::formatAfterLastAttribute()
@@ -86,7 +86,7 @@ void QtSupportedHtmlExporter::formatAfterLastAttribute()
 
 void QtSupportedHtmlExporter::formatBeforeFirstAttribute(bool, bool, FontStyles)
 {
-    addData(QString("<span style=\"%1\">").arg(attriToCSS(mLastAttri)));
+    addData(QString("<span style=\"%1\">").arg(attrToCSS(mLastToken)));
 }
 
 void QtSupportedHtmlExporter::formatNewLine()
@@ -114,7 +114,7 @@ QString QtSupportedHtmlExporter::getHeader()
 {
     using namespace std::placeholders;
 
-    QString HTMLAsTextHeader = "<?xml version=\"1.0\" encoding=\"%2\"?>"+lineBreak() +
+    QString htmlAsTextHeader = "<?xml version=\"1.0\" encoding=\"%2\"?>"+lineBreak() +
             "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Strict//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd\">" + lineBreak() +
             "<html xmlns=\"http://www.w3.org/1999/xhtml\">" + lineBreak() +
             "<head>"+ lineBreak() +
@@ -123,11 +123,11 @@ QString QtSupportedHtmlExporter::getHeader()
             "<meta name=\"generator\" content=\"QSynEdit HTML exporter\" />" + lineBreak() +
             "</head>" + lineBreak() +
             "<body>" + lineBreak();
-    QString header = HTMLAsTextHeader
+    QString header = htmlAsTextHeader
             .arg(mTitle,
                  QString(mCharset));
     if (mCreateHTMLFragment) {
-        HTMLAsTextHeader = "<?xml version=\"1.0\" encoding=\"%2\"?>"+lineBreak() +
+        htmlAsTextHeader = "<?xml version=\"1.0\" encoding=\"%2\"?>"+lineBreak() +
                     "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Strict//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd\">" + lineBreak() +
                     "<html xmlns=\"http://www.w3.org/1999/xhtml\">" + lineBreak() +
                     "<head>"+ lineBreak() +
@@ -135,7 +135,7 @@ QString QtSupportedHtmlExporter::getHeader()
                     "<meta name=\"generator\" content=\"QSynEdit HTML exporter\" />" + lineBreak() +
                     "</head>" + lineBreak() +
                     "<body>" + lineBreak();
-        header = HTMLAsTextHeader
+        header = htmlAsTextHeader
                     .arg(QString(mCharset));
     }
     QString result = header;
@@ -158,9 +158,9 @@ QString QtSupportedHtmlExporter::getHeader()
     return result;
 }
 
-void QtSupportedHtmlExporter::setTokenAttribute(PTokenAttribute Attri)
+void QtSupportedHtmlExporter::setTokenAttribute(const PaintHighlightToken &token)
 {
-    mLastAttri = Attri;
-    Exporter::setTokenAttribute(Attri);
+    mLastToken = token;
+    Exporter::setTokenAttribute(token);
 }
 }

@@ -45,6 +45,7 @@ enum class CodeCompletionType {
     Normal,
     Labels,
     ComplexKeyword,
+    UsingDeclaration,
     FunctionWithoutDefinition,
     Namespaces,
     Types,
@@ -150,7 +151,8 @@ private:
                      int line, bool onlyTypes=false);
     void addFunctionWithoutDefinitionChildren(const PStatement& scopeStatement, const QString& fileName,
                      int line);
-    void addStatement(const PStatement& statement, const QString& fileName, int line);
+    void addStatement(const PStatement& statement, const QString& fileName, int line,
+                      bool allowLiteralOperators = false);
     void filterList(const QString& member);
     void getKeywordCompletionFor(const QSet<QString>& customKeywords);
     void getMacroCompletionList(const QString &fileName, int line);
@@ -173,8 +175,10 @@ private:
     void getCompletionListForLabels(const QString& fileName,
                                     int line);
     void getCompletionListForComplexKeyword(const QString& preWord);
-    void getCompletionListForNamespaces(const QString &preWord,
-                                        const QString& fileName,
+    void getCompletionListForUsing(const QString &fileName, int line);
+    void getCompletionListForNamespaces(const QStringList &ownerExpression,
+                                        const QString &memberOperator,
+                                        const QString &fileName,
                                         int line);
     void getCompletionListForTypes(const QString &preWord,
                                         const QString& fileName,
@@ -183,6 +187,7 @@ private:
                                         int line);
     void addKeyword(const QString& keyword);
     bool isIncluded(const QString& fileName);
+    bool isStatementIncluded(const PStatement &statement);
 private:
     CodeCompletionListView * mListView;
     CodeCompletionListModel* mModel;

@@ -16,7 +16,7 @@
  */
 #include "todoparser.h"
 #include "mainwindow.h"
-#include "editor.h"
+#include "editor/editor.h"
 #include "editormanager.h"
 #include "utils/file.h"
 
@@ -47,9 +47,9 @@ void TodoParser::parseFile(const QString &filename,bool isForProject)
         return;
     }
     mThread = new TodoThread(filename);
-    connect(mThread,&QThread::finished,
+    connect(mThread,&QThread::finished, this,
             [this] {
-        QMutexLocker locker(&mMutex);
+        QMutexLocker threadLocker(&mMutex);
         if (mThread) {
             mThread->deleteLater();
             mThread = nullptr;
@@ -79,9 +79,9 @@ void TodoParser::parseFiles(const QStringList &files)
         return;
     }
     mThread = new TodoThread(files);
-    connect(mThread,&QThread::finished,
+    connect(mThread,&QThread::finished, this,
             [this] {
-        QMutexLocker locker(&mMutex);
+        QMutexLocker threadLocker(&mMutex);
         if (mThread) {
             mThread->deleteLater();
             mThread = nullptr;
@@ -140,7 +140,9 @@ void TodoThread::doParseFile(const QString &filename)
     if (!syntaxer || syntaxer->language() == QSynedit::ProgrammingLanguage::Textfile)
         return;
     QStringList lines;
-    if (!pMainWindow->editorManager()->getContentFromOpenedEditor(filename,lines)) {
+    int version;
+    if (!pMainWindow || !pMainWindow->editorManager()
+            || !pMainWindow->editorManager()->getContentFromOpenedEditor(filename, lines, version)) {
         lines = readFileToLines(filename);
     }
     syntaxer->resetState();
@@ -149,7 +151,7 @@ void TodoThread::doParseFile(const QString &filename)
         while (!syntaxer->eol()) {
             QSynedit::PTokenAttribute attr;
             attr = syntaxer->getTokenAttribute();
-            if (attr && attr->tokenType() == QSynedit::TokenType::Comment) {
+            if (attr && syntaxer->getTokenType() == QSynedit::TokenType::Comment) {
                 QString token = syntaxer->getToken();
                 int pos = token.indexOf(*todoReg);
                 if (pos>=0) {
@@ -159,6 +161,7 @@ void TodoThread::doParseFile(const QString &filename)
                                 pos+syntaxer->getTokenPos(),
                                 lines[i].trimmed()
                                 );
+                    syntaxer->nextToEol();
                     break;
                 }
             }

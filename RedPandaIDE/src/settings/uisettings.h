@@ -41,9 +41,6 @@ public:
     bool classBrowserSortType() const;
     void setClassBrowserSortType(bool newClassBrowserSortType);
 
-    bool classBrowserShowInherited() const;
-    void setClassBrowserShowInherited(bool newClassBrowserShowInherited);
-
     bool showToolbar() const;
     void setShowToolbar(bool newShowToolbar);
 
@@ -179,8 +176,18 @@ public:
     bool openEditorsWhenReplace() const;
     void setOpenEditorsWhenReplace(bool newOpenEditorsWhenReplace);
 
+    bool findInFilesMatchCase() const;
+    void setFindInFilesMatchCase(bool value);
+    bool findInFilesWholeWord() const;
+    void setFindInFilesWholeWord(bool value);
+    bool findInFilesUseRegex() const;
+    void setFindInFilesUseRegex(bool value);
+
 private:
     bool mOpenEditorsWhenReplace;
+    bool mFindInFilesMatchCase;
+    bool mFindInFilesWholeWord;
+    bool mFindInFilesUseRegex;
     QByteArray mMainWindowState;
     QByteArray mMainWindowGeometry;
     int mBottomPanelIndex;
@@ -188,7 +195,6 @@ private:
     int mDebugPanelIndex;
     bool mClassBrowserSortAlpha;
     bool mClassBrowserSortType;
-    bool mClassBrowserShowInherited;
 
     bool mShrinkExplorerTabs;
     bool mShrinkMessagesTabs;

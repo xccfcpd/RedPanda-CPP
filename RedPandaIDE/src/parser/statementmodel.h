@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2022 Roy Qu (royqh1979@gmail.com)
+ * Copyright (C) 2020-2026 Roy Qu (royqh1979@gmail.com)
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -34,33 +34,51 @@ public:
     const StatementMap& childrenStatements(const PStatement& statement = PStatement()) const {
         if (!statement) {
             return mGlobalStatements;
+        } else if (statement->kind == StatementKind::Namespace) {
+            return std::dynamic_pointer_cast<NamespaceStatement>(statement)->children;
         } else {
-            return statement->children;
+            return std::dynamic_pointer_cast<Statement>(statement)->children;
         }
     }
-    const StatementMap& childrenStatements(std::weak_ptr<Statement> statement) const { return childrenStatements(statement.lock()); }
+    const StatementMap& childrenStatements(std::weak_ptr<AbstractStatement> statement) const {
+        return childrenStatements(statement.lock());
+    }
     void clear() {
         mCount=0;
+        for (const PStatement &statement : mStatements) {
+            statement->declarations.clear();
+            if (statement->kind == StatementKind::Namespace)
+                std::dynamic_pointer_cast<NamespaceStatement>(statement)->children.clear();
+            else if (statement->kind != StatementKind::InlineAlias)
+                std::dynamic_pointer_cast<Statement>(statement)->children.clear();
+        }
+        mStatements.clear();
         mGlobalStatements.clear();
-#ifdef QT_DEBUG
-        mAllStatements.clear();
-#endif
     }
     int count() const { return mCount; }
+    const StatementList &statements() const { return mStatements; }
+    void addDeclaration(const PStatement &statement, const QString &fileName,
+                        const SourceRange &range, const QString &boundaryAncestor,
+                        const DeclSpecifierProperties &properties);
+    void addNamespaceDeclaration(const PStatement &statement, const QString &fileName,
+                                 const SourceRange &range, const QString &boundaryAncestor,
+                                 bool isInline);
+    bool hasDeclarationInFile(const PStatement &statement, const QString &fileName) const;
+    bool isInFile(const PStatement &statement, const QString &fileName) const;
+    void removeDeclarations(const PStatement &statement, const QString &fileName);
+    void removeNamespaceDeclarations(const PStatement &statement, const QString &fileName);
 #ifdef QT_DEBUG
-    void dump(const QString& logFile);
-    void dumpAll(const QString& logFile);
+    void dump(const QString& logFile) const;
+    void dumpAll(const QString& logFile) const;
 #endif
 private:
     void addMember(StatementMap& map, const PStatement& statement);
-    int deleteMember(StatementMap& map, const PStatement& statement);
-    void dumpStatementMap(StatementMap& map, QTextStream& out, int level);
+    void deleteMember(StatementMap& map, const PStatement& statement);
+    void dumpStatementMap(const StatementMap& map, QTextStream& out, int level) const;
 private:
     int mCount;
-    StatementMap mGlobalStatements;  //may have overloaded functions, so use PStatementList to store
-#ifdef QT_DEBUG
-    StatementList mAllStatements;
-#endif
+    StatementList mStatements;
+    StatementMap mGlobalStatements;  //may have overloaded functions, so use QMultiMap
 };
 
 #endif // STATEMENTMODEL_H

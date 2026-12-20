@@ -16,6 +16,7 @@
  */
 #include "exporter.h"
 #include "../document.h"
+#include "../miscprocs.h"
 #include "qdebug.h"
 #include <QClipboard>
 #include <QFile>
@@ -54,72 +55,86 @@ void Exporter::exportAll(const std::shared_ptr<const Document>& doc)
     exportRange(doc, CharPos{0, 0}, CharPos{INT_MAX, INT_MAX});
 }
 
-void Exporter::exportRange(const std::shared_ptr<const Document>& doc, CharPos start, CharPos stop)
+void Exporter::exportRange(const std::shared_ptr<const Document>& doc, CharPos start, CharPos end)
 {
-    // abort if not all necessary conditions are met
+    clear();
     if (!doc || (doc->count() == 0))
         return;
-    stop.line = std::max(0, std::min(stop.line, doc->count()-1));
-    stop.ch = std::max(0, std::min(stop.ch, doc->getLine(stop.line).length()));
+    end.line = std::max(0, std::min(end.line, doc->count()-1));
+    end.ch = std::max(0, std::min(end.ch, doc->getLine(end.line).length()));
     start.line = std::max(0, std::min(start.line, doc->count()-1));
     start.ch = std::max(0, std::min(start.ch, doc->getLine(start.line).length()));
-    if ( (start.line >= doc->count()) || (start.line > stop.line) )
+    if ( (start.line >= doc->count()) || (start.line > end.line) )
         return;
-    if ((start.line == stop.line) && (start.ch >= stop.ch))
+    if ((start.line == end.line) && (start.ch >= end.ch))
         return;
-    // initialization
-    clear();
     // export all the lines into fBuffer
     mFirstAttribute = true;
 
-    int baseStartLine = 0;
+    int baseStartLine = mLineNumberStartFromZero ? 0 : -1;
     if (mRecalcLineNumber)
-        baseStartLine = mLineNumberStartFromZero?start.line:start.line-1;
+        baseStartLine += start.line;
     if (mExportLineNumber)
-        addData(getStartLineNumberString(start.line-baseStartLine, stop.line-baseStartLine));
+        addData(getStartLineNumberString(start.line-baseStartLine, end.line-baseStartLine));
     if (start.line == 0)
         mSyntaxer->resetState();
     else
         mSyntaxer->setState(doc->getSyntaxState(start.line-1));
-    for (int i = start.line; i<=stop.line; i++) {
+    PaintHighlightTokenList tokens;
+    tokens.reserve(16);
+    for (int i = start.line; i<=end.line; i++) {
+        tokens.clear();
         if (mExportLineNumber)
             addData(getLineNumberString(i-baseStartLine));
         QString lineText = doc->getLine(i);
         // export the line
         mSyntaxer->setLine(i, lineText, 0);
         while (!mSyntaxer->eol()) {
-            PTokenAttribute attri = mSyntaxer->getTokenAttribute();
-            int startPos = mSyntaxer->getTokenPos();
-            QString token = mSyntaxer->getToken();
-            if (i==start.line && (startPos+token.length() <= start.ch)) {
+            QString tokenText = mSyntaxer->getToken();
+            if (tokenText.isEmpty()) {
                 mSyntaxer->next();
                 continue;
             }
-            if (i==stop.line && (startPos >= stop.ch)) {
-                mSyntaxer->next();
-                continue;
+            PaintHighlightToken token{};
+            token.ch = mSyntaxer->getTokenPos();
+            token.text = tokenText;
+            token.attr = mSyntaxer->getTokenAttribute();
+            token.tokenType = mSyntaxer->getTokenType();
+            if (token.attr) {
+                token.foreground = token.attr->foreground();
+                token.background = token.attr->background();
+                token.style = token.attr->styles();
+            } else {
+                token.foreground = mForegroundColor;
+                token.background = mBackgroundColor;
             }
-            if (i==stop.line && (startPos+token.length() > stop.ch )) {
-                token = token.left(stop.ch - startPos);
-            }
-            if (i==start.line && startPos < start.ch) {
-                token = token.mid(start.ch-startPos);
-            }
-
-            QString Token = replaceReservedChars(token);
-            if (mOnFormatToken)
-                mOnFormatToken(mSyntaxer, i, mSyntaxer->getTokenPos()+1, mSyntaxer->getToken(),attri);
-            setTokenAttribute(attri);
-            formatToken(Token);
+            tokens.append(std::move(token));
             mSyntaxer->next();
         }
-        if (i!=stop.line)
+        if (mOnFormatTokens)
+            mOnFormatTokens(i, tokens);
+        for (const PaintHighlightToken &highlightToken : tokens) {
+            int startPos = highlightToken.ch;
+            QString tokenText = highlightToken.text;
+            if (i==start.line && (startPos+tokenText.length() <= start.ch))
+                continue;
+            if (i==end.line && (startPos >= end.ch))
+                continue;
+            if (i==end.line && (startPos+tokenText.length() > end.ch ))
+                tokenText = tokenText.left(end.ch - startPos);
+            if (i==start.line && startPos < start.ch)
+                tokenText = tokenText.mid(start.ch-startPos);
+
+            setTokenAttribute(highlightToken);
+            formatToken(replaceReservedChars(tokenText));
+        }
+        if (i!=end.line)
             formatNewLine();
     }
     if (!mFirstAttribute)
         formatAfterLastAttribute();
     if (mExportLineNumber)
-        addData(getEndLineNumberString(start.line-baseStartLine, stop.line-baseStartLine));
+        addData(getEndLineNumberString(start.line-baseStartLine, end.line-baseStartLine));
     // insert header
     insertData(0, getHeader());
     // add footer
@@ -140,9 +155,12 @@ void Exporter::writeToStream(QIODevice &stream)
 {
     TextEncoder encoder = getEncoder();
     auto [ok, encoded] = encoder.encode(mText);
-    if (ok && stream.write(encoded) < 0) {
-        throw FileError(QObject::tr("Failed to write data."));
+    if (!ok) {
+        throw FileError(QObject::tr("Failed to encode exported text as %1.")
+                        .arg(QString::fromLatin1(mCharset)));
     }
+    if (stream.write(encoded) != encoded.size())
+        throw FileError(QObject::tr("Failed to write data."));
 }
 
 QFont Exporter::font() const
@@ -165,9 +183,6 @@ void Exporter::setSyntaxer(PSyntaxer value)
     if (mSyntaxer != value) {
         mSyntaxer = value;
         clear();
-        if ((mSyntaxer) && (mSyntaxer->whitespaceAttribute()) && mUseBackground
-                && mSyntaxer->whitespaceAttribute()->background().isValid())
-            mBackgroundColor = mSyntaxer->whitespaceAttribute()->background();
     }
 }
 
@@ -176,11 +191,11 @@ QString Exporter::title() const
     return mTitle;
 }
 
-void Exporter::setTitle(const QString &Value)
+void Exporter::setTitle(const QString &value)
 {
-    if (mTitle != Value) {
-      if (!Value.isEmpty())
-          mTitle = Value;
+    if (mTitle != value) {
+      if (!value.isEmpty())
+          mTitle = value;
       else
           mTitle = "Untitled";
     }
@@ -191,14 +206,11 @@ bool Exporter::useBackground() const
     return mUseBackground;
 }
 
-void Exporter::setUseBackground(bool Value)
+void Exporter::setUseBackground(bool value)
 {
-    if (mUseBackground != Value) {
-        mUseBackground = Value;
+    if (mUseBackground != value) {
+        mUseBackground = value;
         clear();
-        if ((mSyntaxer) && (mSyntaxer->whitespaceAttribute()) && mUseBackground
-                && mSyntaxer->whitespaceAttribute()->background().isValid())
-            mBackgroundColor = mSyntaxer->whitespaceAttribute()->background();
     }
 }
 
@@ -292,6 +304,15 @@ TextEncoder Exporter::getEncoder() const {
         return TextEncoder::encoderForSystem();
 }
 
+double Exporter::fontPointSize() const
+{
+    if (mFont.pixelSize() > 0)
+        return pixelToPoint(mFont.pixelSize());
+    if (mFont.pointSizeF() > 0)
+        return mFont.pointSizeF();
+    return 10.0;
+}
+
 void Exporter::insertData(int pos, const QString &text)
 {
     if (!text.isEmpty()) {
@@ -304,12 +325,13 @@ QString Exporter::replaceReservedChars(const QString &token)
     if (token.isEmpty())
         return "";
     QString result;
+    result.reserve(token.size());
     for (QChar ch:token) {
-        if (mReplaceReserved.contains(ch)) {
-            result += mReplaceReserved[ch];
-        } else {
+        auto replacement = mReplaceReserved.constFind(ch);
+        if (replacement != mReplaceReserved.constEnd())
+            result += replacement.value();
+        else
             result += ch;
-        }
     }
     return result;
 }
@@ -321,30 +343,31 @@ static QColor ValidatedColor(const QColor& color, const QColor& defaultColor) {
         return defaultColor;
 }
 
-void Exporter::setTokenAttribute(PTokenAttribute attri)
+void Exporter::setTokenAttribute(const PaintHighlightToken &token)
 {
+    QColor background = ValidatedColor(token.background, mBackgroundColor);
+    QColor foreground = ValidatedColor(token.foreground, mForegroundColor);
     if (mFirstAttribute) {
         mFirstAttribute = false;
-        mLastBG = ValidatedColor(attri->background(), mBackgroundColor);
-        mLastFG = ValidatedColor(attri->foreground(), mForegroundColor);
-        mLastStyle = attri->styles();
+        mLastBG = background;
+        mLastFG = foreground;
+        mLastStyle = token.style;
         formatBeforeFirstAttribute(
                     mUseBackground && (mLastBG != mBackgroundColor),
-                    mLastFG != mForegroundColor, attri->styles());
+                    mLastFG != mForegroundColor, token.style);
     } else {
-        bool ChangedBG = mUseBackground &&
-          (mLastBG != ValidatedColor(attri->background(), mBackgroundColor));
-        bool ChangedFG = (mLastFG != ValidatedColor(attri->foreground(), mForegroundColor));
-        if (ChangedBG || ChangedFG ||  (mLastStyle != attri->styles())) {
+        bool changedBG = mUseBackground && (mLastBG != background);
+        bool changedFG = (mLastFG != foreground);
+        if (changedBG || changedFG ||  (mLastStyle != token.style)) {
             // which font style bits are to reset?
-            FontStyles ChangedStyles = mLastStyle & ~(attri->styles());
-            formatAttributeDone(ChangedBG, ChangedFG, ChangedStyles);
+            FontStyles changedStyles = mLastStyle & ~(token.style);
+            formatAttributeDone(changedBG, changedFG, changedStyles);
             // which font style bits are to set?
-            ChangedStyles = attri->styles() & ~(mLastStyle);
-            mLastBG = ValidatedColor(attri->background(), mBackgroundColor);
-            mLastFG = ValidatedColor(attri->foreground(), mForegroundColor);
-            mLastStyle = attri->styles();
-            formatAttributeInit(ChangedBG, ChangedFG, ChangedStyles);
+            changedStyles = token.style & ~(mLastStyle);
+            mLastBG = background;
+            mLastFG = foreground;
+            mLastStyle = token.style;
+            formatAttributeInit(changedBG, changedFG, changedStyles);
         }
     }
 }
@@ -436,14 +459,14 @@ QByteArray Exporter::clipboardFormat()
     return mClipboardFormat;
 }
 
-FormatTokenHandler Exporter::onFormatToken() const
+FormatTokensHandler Exporter::onFormatTokens() const
 {
-    return mOnFormatToken;
+    return mOnFormatTokens;
 }
 
-void Exporter::setOnFormatToken(const FormatTokenHandler &onFormatToken)
+void Exporter::setOnFormatTokens(const FormatTokensHandler &onFormatTokens)
 {
-    mOnFormatToken = onFormatToken;
+    mOnFormatTokens = onFormatTokens;
 }
 
 QString Exporter::lineBreak()

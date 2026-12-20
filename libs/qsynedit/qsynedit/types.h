@@ -18,7 +18,9 @@
 #define QSYNEDIT_TYPES_H
 
 #include <QIcon>
+#include <QColor>
 #include <QList>
+#include <QVector>
 #include <QFlags>
 #include <memory>
 #include <QDebug>
@@ -27,12 +29,47 @@ namespace QSynedit {
 
 enum class SelectionMode {Normal, Column};
 
+/**
+ * @brief kinds of line-level content changes recorded in a DocumentChangeSet
+ */
+enum class DocumentChangeKind {
+    SetLine,    // line content replaced: line = first line, count = number of lines
+    Insert,     // count lines inserted at line
+    Delete,     // count lines deleted at line
+    Move        // one line moved: line = from, count = to
+};
+
+struct DocumentChange {
+    DocumentChangeKind kind;
+    int line;
+    int count;
+    int startCh = 0;
+    int endCh = 0;
+    bool wholeLine = false;
+};
+
+/**
+ * @brief ordered list of line-level changes accumulated in one document
+ * update batch, emitted via Document::contentChanged at the outermost
+ * endUpdate. Entries are coalesced when adjacent (see Document::recordChange).
+ *
+ * Consumers must treat the entries as plain facts and only do idempotent,
+ * fact-driven maintenance in response (see design doc chapter 6).
+ */
+using DocumentChangeSet = QList<DocumentChange>;
+
 enum class EditCaretType {
     VerticalLine=0, HorizontalLine=1, HalfBlock=2, Block=3
 };
 
 enum class ScrollStyle {
     None, OnlyHorizontal, OnlyVertical, Both
+};
+
+enum class CodeBlockKind {
+    Code,
+    Preprocessor,
+    Comment
 };
 
 enum class ProgrammingLanguage {
@@ -69,6 +106,7 @@ enum StatusChange {
     Custom3  = 0x2000,
     Custom4  = 0x4000,
     Custom5  = 0x8000,
+    FileLoaded = 0x10000,
 };
 
 
@@ -80,18 +118,18 @@ struct CharPos {
     CharPos(const CharPos &pos): ch{pos.ch}, line{pos.line} {}
     constexpr CharPos(int ch_, int line_) : ch{ch_}, line{line_} {}
 
-    const CharPos& operator=(const CharPos &coord) {
-        ch=coord.ch;
-        line=coord.line;
+    const CharPos& operator=(const CharPos &pos) {
+        ch=pos.ch;
+        line=pos.line;
         return *this;
     };
 
-    bool operator==(const CharPos& coord) const;
-    bool operator>=(const CharPos& coord) const;
-    bool operator>(const CharPos& coord) const;
-    bool operator<(const CharPos& coord) const;
-    bool operator<=(const CharPos& coord) const;
-    bool operator!=(const CharPos& coord) const;
+    bool operator==(const CharPos& pos) const;
+    bool operator>=(const CharPos& pos) const;
+    bool operator>(const CharPos& pos) const;
+    bool operator<(const CharPos& pos) const;
+    bool operator<=(const CharPos& pos) const;
+    bool operator!=(const CharPos& pos) const;
 
     bool isValid() const { return ch>=0 && line >=0; }
 };
@@ -102,9 +140,13 @@ QDataStream &operator>>(QDataStream &in, CharPos &data);
 
 QDebug operator<<(QDebug dbg, const CharPos& data);
 
-struct DisplayCoord {
+// Position on the document's display canvas (the whole document as one
+// big image). Both fields are 0-based canvas pixels and include content
+// scrolled off above the viewport. X is segment-relative under word wrap
+// and line-absolute without it; Y crosses all visible segments.
+struct VisualPos {
     int x;
-    int row;
+    int y;
 };
 
 enum FontStyle {
@@ -118,6 +160,21 @@ enum FontStyle {
 Q_DECLARE_FLAGS(FontStyles,FontStyle)
 
 Q_DECLARE_OPERATORS_FOR_FLAGS(FontStyles)
+
+class TokenAttribute;
+using PTokenAttribute = std::shared_ptr<TokenAttribute>;
+enum class TokenType;
+
+struct PaintHighlightToken {
+    int ch;
+    QString text;
+    PTokenAttribute attr;
+    TokenType tokenType;
+    FontStyles style;
+    QColor foreground;
+    QColor background;
+};
+using PaintHighlightTokenList = QVector<PaintHighlightToken>;
 
 enum class EditingAreaType {
   eatRectangleBorder,

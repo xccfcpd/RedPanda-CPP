@@ -17,8 +17,8 @@ public:
 protected:
     bool mCreateHTMLFragment;
 private:
-    PTokenAttribute mLastAttri;
-    QString attriToCSS(PTokenAttribute attri);
+    PaintHighlightToken mLastToken;
+    QString attrToCSS(const PaintHighlightToken &token);
     QString colorToHTML(const QColor &color);
 
     // SynExporter interface
@@ -31,7 +31,7 @@ protected:
     QString getFooter();
     QString getFormatName();
     QString getHeader();
-    void setTokenAttribute(PTokenAttribute Attri);
+    void setTokenAttribute(const PaintHighlightToken &token);
 };
 }
 #endif // QTSUPPORTEDHTMLEXPORTER_H

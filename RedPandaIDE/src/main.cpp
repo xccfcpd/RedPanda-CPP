@@ -449,7 +449,7 @@ int main(int argc, char *argv[])
     qRegisterMetaType<QVector<int>>("QVector<int>");
     qRegisterMetaType<QHash<int,QString>>("QHash<int,QString>");
 
-    initParser();
+    initializeParserGlobals();
 
     try {
 
@@ -492,7 +492,6 @@ int main(int argc, char *argv[])
             // pSettings->editor().setDefaultFileCpp(themeDialog.language()==ChooseThemeDialog::Language::CPlusPlus);
             // if (themeDialog.shareParser()) {
             //     pSettings->codeCompletion().setShareParser(true);
-            //     pSettings->codeCompletion().setClearWhenEditorHidden(true);
             // } else {
             //     pSettings->codeCompletion().setShareParser(false);
             // }
@@ -505,7 +504,6 @@ setTheme("default");
  
 pSettings->editor().setDefaultFileCpp(true);
 pSettings->codeCompletion().setShareParser(true);
-pSettings->codeCompletion().setClearWhenEditorHidden(true);
 // 修改结束 260725
             pSettings->editor().save();
             // The code completion choices above only exist in memory until they

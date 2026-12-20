@@ -20,13 +20,71 @@
 #include "constants.h"
 #include "syntaxer/syntaxer.h"
 #include <cmath>
+#include <climits>
 #include <QDebug>
 
 namespace QSynedit {
 
+struct PaintProfileScope;
+
+struct PaintProfile {
+    bool enabled = qEnvironmentVariableIsSet("QSYNEDIT_PAINT_PROFILE");
+    QHash<const char *, qint64> selfNs;
+    QHash<const char *, qint64> calls;
+    PaintProfileScope *activeScope = nullptr;
+
+    ~PaintProfile()
+    {
+        if (!enabled)
+            return;
+        for (auto it = selfNs.constBegin(); it != selfNs.constEnd(); ++it) {
+            qWarning().noquote() << "PAINTER_SELF" << it.key()
+                                 << it.value() / 1000000.0 << calls.value(it.key());
+        }
+    }
+};
+
+PaintProfile paintProfile;
+
+struct PaintProfileScope {
+    PaintProfileScope(const char *name): name(name), previous(paintProfile.activeScope)
+    {
+        if (!paintProfile.enabled)
+            return;
+        ++paintProfile.calls[name];
+        paintProfile.activeScope = this;
+        timer.start();
+    }
+
+    ~PaintProfileScope()
+    {
+        if (!paintProfile.enabled)
+            return;
+        qint64 elapsed = timer.nsecsElapsed();
+        paintProfile.selfNs[name] += elapsed - childNs;
+        if (previous)
+            previous->childNs += elapsed;
+        paintProfile.activeScope = previous;
+    }
+
+    const char *name;
+    PaintProfileScope *previous;
+    qint64 childNs = 0;
+    QElapsedTimer timer;
+};
+
+bool isAsciiGlyph(const QString &glyph)
+{
+    if (glyph.length() != 1)
+        return false;
+    ushort ch = glyph.front().unicode();
+    return ch >= 33 && ch <= 126;
+}
+
 QSynEditPainter::QSynEditPainter(QSynEdit *edit, QPainter *painter, int firstRow, int lastRow, int left, int right):
     mEdit{edit},
     mPainter{painter},
+    mDocument{edit->document().get()},
     mFirstRow{firstRow},
     mLastRow{lastRow},
     mLeft{left},
@@ -36,18 +94,22 @@ QSynEditPainter::QSynEditPainter(QSynEdit *edit, QPainter *painter, int firstRow
 
 void QSynEditPainter::paintEditingArea(const QRect& clip)
 {
-    mPainter->fillRect(clip, mEdit->mBackgroundColor);
+    PaintProfileScope profileScope("paintEditingArea");
+    {
+        PaintProfileScope fillScope("fillClip");
+        mPainter->fillRect(clip, mEdit->mBackgroundColor);
+    }
     mClip = clip;
-    mFirstLine = mEdit->rowToLine(mFirstRow);
-    mLastLine = mEdit->rowToLine(mLastRow);
-    mIsCurrentLine = false;
+    int dummySegment;
+    seekFromAnchor(mFirstRow, mFirstLine, dummySegment);
+    seekFromAnchor(mLastRow, mLastLine, dummySegment);
     // If the right edge is visible and in the invalid area, prepare to paint it.
     // Do this first to realize the pen when getting the dc variable.
-    bDoRightEdge = false;
+    doRightEdge = false;
     if (mEdit->mRightEdge > 0) { // column value
-        nRightEdge = mEdit->textOffset()+ mEdit->mRightEdge * mEdit->mCharWidth; // pixel value
-        if (nRightEdge >= mClip.left() &&nRightEdge <= mClip.right()) {
-            bDoRightEdge = true;
+        rightEdge = mEdit->textOffset() + mEdit->mRightEdge * mEdit->mCharWidth; // pixel value
+        if (rightEdge >= mClip.left() &&rightEdge <= mClip.right()) {
+            doRightEdge = true;
         }
     }
 
@@ -55,7 +117,10 @@ void QSynEditPainter::paintEditingArea(const QRect& clip)
     // necessary information about the selected area: is there any visible
     // selected area, and what are its lines / columns?
     if (mLastLine >= mFirstLine) {
-        computeSelectionInfo();
+        {
+            PaintProfileScope selectionScope("computeSelectionInfo");
+            computeSelectionInfo();
+        }
         paintLines();
     }
     //painter->setClipping(false);
@@ -63,25 +128,27 @@ void QSynEditPainter::paintEditingArea(const QRect& clip)
     // If anything of the two pixel space before the text area is visible, then
     // fill it with the component background color.
     if (mClip.left() <mEdit->mGutterWidth + 2) {
-        mRcToken = mClip;
-        mRcToken.setLeft( std::max(mClip.left(), mEdit->mGutterWidth));
-        mRcToken.setRight(mEdit->mGutterWidth + 2);
+        QRect rcToken = mClip;
+        rcToken.setLeft( std::max(mClip.left(), mEdit->mGutterWidth));
+        rcToken.setRight(mEdit->mGutterWidth + 2);
         // Paint whole left edge of the text with same color.
         // (value of WhiteAttribute can vary in e.g. MultiSyn)
-        mPainter->fillRect(mRcToken,colEditorBG());
+        PaintProfileScope fillScope("fillGutterGap");
+        mPainter->fillRect(rcToken,lineBackgroundColor(false));
         // Adjust the invalid area to not include this area.
-        mClip.setLeft(mRcToken.right());
+        mClip.setLeft(rcToken.right());
     }
     // If there is anything visible below the last line, then fill this as well.
-    mRcToken = mClip;
-    mRcToken.setTop((mLastRow - mEdit->yposToRow(0) + 1) * mEdit->mTextHeight);
-    if (mRcToken.top() < mRcToken.bottom()) {
-        mPainter->fillRect(mRcToken,colEditorBG());
+    QRect rcTail = mClip;
+    rcTail.setTop((mLastRow - mEdit->yposToRow(0) + 1) * mEdit->mTextHeight);
+    if (rcTail.top() < rcTail.bottom()) {
+        PaintProfileScope fillScope("fillTail");
+        mPainter->fillRect(rcTail,lineBackgroundColor(false));
         // Draw the right edge if necessary.
-        if (bDoRightEdge) {
+        if (doRightEdge) {
             QPen pen(mEdit->mRightEdgeColor,1);
             mPainter->setPen(pen);
-            mPainter->drawLine(nRightEdge, mRcToken.top(),nRightEdge, mRcToken.bottom() + 1);
+            mPainter->drawLine(rightEdge, rcTail.top(),rightEdge, rcTail.bottom() + 1);
         }
     }
 
@@ -89,8 +156,27 @@ void QSynEditPainter::paintEditingArea(const QRect& clip)
     paintFoldAttributes();
 }
 
+void QSynEditPainter::seekFromAnchor(int row, int &line, int &segment) const
+{
+    PaintProfileScope profileScope("seekFromAnchor");
+    if (!mEdit->mOptions.testFlag(EditorOption::WordWrap)) {
+        mEdit->rowToLineSegment(row, line, segment);
+        return;
+    }
+    // Wrapping walks from the anchor so every crossed layout is realized
+    // and the row index's segment estimate is updated before it is used.
+    line = mEdit->mTopLine;
+    segment = mEdit->mTopSegment;
+    int steps = row - mEdit->mTopPos / mEdit->mTextHeight;
+    while (steps > 0 && mEdit->advanceLineSegment(line, segment))
+        steps--;
+    while (steps < 0 && mEdit->retreatLineSegment(line, segment))
+        steps++;
+}
+
 void QSynEditPainter::paintGutter(const QRect& clip)
 {
+    PaintProfileScope profileScope("paintGutter");
     QRectF rcLine, rcFold;
     int x;
 
@@ -124,13 +210,17 @@ void QSynEditPainter::paintGutter(const QRect& clip)
         // draw each line if it is not hidden by a fold
         CharPos selectionStart = mEdit->selBegin();
         CharPos selectionEnd = mEdit->selEnd();
+        // walk from the anchor: no row-index queries in the paint loop
+        int line, segment;
+        seekFromAnchor(mFirstRow, line, segment);
         for (int row = mFirstRow; row <= mLastRow; row++) {
-            int line = mEdit->rowToLine(row);
-            if ((line >= mEdit->mDocument->count()) && (mEdit->mDocument->count() > 0 ))
-                break;
+            // line numbers are only drawn on a line's first wrap segment
+            if (segment == 0) {
+                if ((line >= mDocument->count()) && (mDocument->count() > 0 ))
+                    break;
             if (mEdit->mGutter.activeLineTextColor().isValid()) {
                 if (
-                        (mEdit->mCaretY==line)     ||
+                        (mEdit->mCaretLine==line)     ||
                         (mEdit->mActiveSelectionMode == SelectionMode::Column && line >= selectionStart.line && line <= selectionEnd.line)
                         )
                     mPainter->setPen(mEdit->mGutter.activeLineTextColor());
@@ -139,7 +229,7 @@ void QSynEditPainter::paintGutter(const QRect& clip)
             } else {
                 mPainter->setPen(textColor);
             }
-            int lineTop = (row - 1) * mEdit->mTextHeight - mEdit->mTopPos;
+            int lineTop = row * mEdit->mTextHeight - mEdit->mTopPos;
 
             // next line rect
             rcLine.setTop(lineTop);
@@ -155,20 +245,26 @@ void QSynEditPainter::paintGutter(const QRect& clip)
                         rcLine.bottom() - (mEdit->mTextHeight - int(textRect.height())) / 2 - mPainter->fontMetrics().descent(),
                         s
                         );
+            }
+            if (row < mLastRow && !mEdit->advanceLineSegment(line, segment))
+                break;
         }
     }
 
     // Draw the folding lines and squares
     if (mEdit->useCodeFolding()) {
       int lineWidth = std::max(0.0,std::ceil(mEdit->font().pixelSize() / 15));
+      // walk from the anchor: no row-index queries in the paint loop
+      int line, segment;
+      seekFromAnchor(mLastRow, line, segment);
       for (int row = mLastRow; row>= mFirstRow; row--) {
-          int line = mEdit->rowToLine(row);
-          if ((line >= mEdit->mDocument->count()) && (mEdit->mDocument->count() != 0))
-            continue;
+          // fold vertical lines are drawn on EVERY wrap segment (continuous
+          // across the fold); only the +/- button is first-segment-only
+          if (line < mDocument->count() || mDocument->count() == 0) {
 
         // Form a rectangle for the square the user can click on
           rcFold.setLeft(mEdit->mGutterWidth - mEdit->mGutter.rightOffset());
-          rcFold.setTop((row - 1) * mEdit->mTextHeight - mEdit->mTopPos);
+          rcFold.setTop(row * mEdit->mTextHeight - mEdit->mTopPos);
           rcFold.setRight(rcFold.left() + mEdit->mGutter.rightOffset() - 4);
           rcFold.setBottom(rcFold.top() + mEdit->mTextHeight);
 
@@ -191,7 +287,7 @@ void QSynEditPainter::paintGutter(const QRect& clip)
         }
         // Any fold ranges beginning on this line?
           PCodeBlock foldRange = mEdit->foldStartAtLine(line);
-        if (foldRange) {
+        if (foldRange && segment == 0) {
             // Draw the bottom part of a line
             if (!foldRange->collapsed) {
                 x = rcFold.left() + (rcFold.width() / 2);
@@ -224,20 +320,32 @@ void QSynEditPainter::paintGutter(const QRect& clip)
                                   centerX, rcFold.bottom() - lineWidth * 2 );
             }
         }
+          }
+          if (row > mFirstRow && !mEdit->retreatLineSegment(line, segment))
+              break;
       }
     }
 
-    for (int row = mFirstRow; row <= mLastRow; row++) {
-        int line = mEdit->rowToLine(row);
-        if ((line >= mEdit->mDocument->count()) && (mEdit->mDocument->count() != 0))
-            break;
-        mEdit->onGutterPaint(*mPainter,line, 0, (row - mEdit->yposToRow(0)) * mEdit->mTextHeight);
+    // walk from the anchor: no row-index queries in the paint loop
+    {
+        int line, segment;
+        seekFromAnchor(mFirstRow, line, segment);
+        for (int row = mFirstRow; row <= mLastRow; row++) {
+            // gutter marks (breakpoints/bookmarks) only on a line's first segment
+            if (segment == 0) {
+                if ((line >= mDocument->count()) && (mDocument->count() != 0))
+                    break;
+                mEdit->onGutterPaint(*mPainter,line, 0, (row - mEdit->yposToRow(0)) * mEdit->mTextHeight);
+            }
+            if (row < mLastRow && !mEdit->advanceLineSegment(line, segment))
+                break;
+        }
     }
 }
 
-QColor QSynEditPainter::colEditorBG()
+QColor QSynEditPainter::lineBackgroundColor(bool isCurrentLine)
 {
-    if (mEdit->mActiveLineColor.isValid() && mIsCurrentLine) {
+    if (mEdit->mActiveLineColor.isValid() && isCurrentLine) {
         return mEdit->mActiveLineColor;
     } else {
         return mEdit->mBackgroundColor;
@@ -246,65 +354,74 @@ QColor QSynEditPainter::colEditorBG()
 
 void QSynEditPainter::computeSelectionInfo()
 {
-    CharPos vStart;
-    CharPos vEnd;
-    bAnySelection = false;
+    CharPos selStart;
+    CharPos selEnd;
+    anySelection = false;
     // Only if selection is visible anyway.
-    bAnySelection = true;
+    anySelection = true;
     // Get the *real* start of the selected area.
     if (mEdit->mSelectionBegin.line < mEdit->mSelectionEnd.line) {
-        vStart = mEdit->mSelectionBegin;
-        vEnd = mEdit->mSelectionEnd;
+        selStart = mEdit->mSelectionBegin;
+        selEnd = mEdit->mSelectionEnd;
     } else if (mEdit->mSelectionBegin.line > mEdit->mSelectionEnd.line) {
-        vEnd = mEdit->mSelectionBegin;
-        vStart = mEdit->mSelectionEnd;
+        selEnd = mEdit->mSelectionBegin;
+        selStart = mEdit->mSelectionEnd;
     } else if (mEdit->mSelectionBegin.ch != mEdit->mSelectionEnd.ch) {
         // it is only on this line.
-        vStart.line = mEdit->mSelectionBegin.line;
-        vEnd.line = vStart.line;
+        selStart.line = mEdit->mSelectionBegin.line;
+        selEnd.line = selStart.line;
         if (mEdit->mSelectionBegin.ch < mEdit->mSelectionEnd.ch) {
-            vStart.ch = mEdit->mSelectionBegin.ch;
-            vEnd.ch = mEdit->mSelectionEnd.ch;
+            selStart.ch = mEdit->mSelectionBegin.ch;
+            selEnd.ch = mEdit->mSelectionEnd.ch;
         } else {
-            vStart.ch = mEdit->mSelectionEnd.ch;
-            vEnd.ch = mEdit->mSelectionBegin.ch;
+            selStart.ch = mEdit->mSelectionEnd.ch;
+            selEnd.ch = mEdit->mSelectionBegin.ch;
         }
     } else
-        bAnySelection = false;
+        anySelection = false;
     if (mEdit->mInputPreeditString.length()>0) {
-        if (vStart.line == mEdit->mCaretY && vStart.ch >= mEdit->mCaretX) {
-            vStart.ch+=mEdit->mInputPreeditString.length();
+        if (selStart.line == mEdit->mCaretLine && selStart.ch >= mEdit->mCaretCh) {
+            selStart.ch+=mEdit->mInputPreeditString.length();
         }
-        if (vEnd.line == mEdit->mCaretY && vEnd.ch > mEdit->mCaretX) {
-            vEnd.ch+=mEdit->mInputPreeditString.length();
+        if (selEnd.line == mEdit->mCaretLine && selEnd.ch > mEdit->mCaretCh) {
+            selEnd.ch+=mEdit->mInputPreeditString.length();
         }
     }
     // If there is any visible selection so far, then test if there is an
     // intersection with the area to be painted.
-    if (bAnySelection) {
+    if (anySelection) {
         // Don't care if the selection is not visible.
-        bAnySelection = (vEnd.line >= mFirstLine) && (vStart.line <= mLastLine);
-        if (bAnySelection) {
-            // Transform the selection from text space into screen space
-            mSelStart.row = mEdit->lineToRow(vStart.line);
-            mSelEnd.row = mEdit->lineToRow(vEnd.line);
+        anySelection = (selEnd.line >= mFirstLine) && (selStart.line <= mLastLine);
+        if (anySelection) {
+            // selection endpoints stay in (line, segment) space: the row
+            // loop compares them directly, no global-row conversion
+            int startSegment = mEdit->wrapSegmentOfChar(selStart.line, selStart.ch);
+            int endSegment = mEdit->wrapSegmentOfChar(selEnd.line, selEnd.ch);
+            mSelStart.line = selStart.line;
+            mSelStart.segment = startSegment;
+            mSelEnd.line = selEnd.line;
+            mSelEnd.segment = endSegment;
+            int startSegX = mEdit->wrapLayout(selStart.line).segmentStartXs[startSegment];
+            int endSegX = mEdit->wrapLayout(selEnd.line).segmentStartXs[endSegment];
             if (mEdit->mInputPreeditString.length() > 0
-                    && vStart.line == mEdit->mCaretY) {
-                QString sLine = mEdit->lineText().left(mEdit->mCaretX)
+                    && selStart.line == mEdit->mCaretLine) {
+                QString lineTextWithPreedit = mEdit->lineText().left(mEdit->mCaretCh)
                         + mEdit->mInputPreeditString
-                        + mEdit->lineText().mid(mEdit->mCaretX);
-                mSelStart.x = mEdit->charToGlyphLeft(vStart.line, sLine,vStart.ch);
+                        + mEdit->lineText().mid(mEdit->mCaretCh);
+                mSelStart.x = mEdit->charToGlyphLeft(selStart.line, lineTextWithPreedit,selStart.ch)
+                        - startSegX;
             } else {
-                mSelStart.x = mEdit->charToGlyphLeft(vStart.line,vStart.ch);
+                mSelStart.x = mEdit->charToGlyphLeft(selStart.line,selStart.ch) - startSegX;
             }
             if (mEdit->mInputPreeditString.length() > 0
-                    && vEnd.line == mEdit->mCaretY) {
-                QString sLine = mEdit->lineText().left(mEdit->mCaretX)
+                    && selEnd.line == mEdit->mCaretLine) {
+                QString lineTextWithPreedit = mEdit->lineText().left(mEdit->mCaretCh)
                         + mEdit->mInputPreeditString
-                        + mEdit->lineText().mid(mEdit->mCaretX);
-                mSelEnd.x = mEdit->charToGlyphLeft(vEnd.line, sLine,vEnd.ch);
+                        + mEdit->lineText().mid(mEdit->mCaretCh);
+                mSelEnd.x = mEdit->charToGlyphLeft(selEnd.line, lineTextWithPreedit,selEnd.ch)
+                        - endSegX;
             } else {
-                mSelEnd.x = mEdit->charToGlyphLeft(vEnd.line, vEnd.ch);
+                mSelEnd.x = mEdit->charToGlyphLeft(selEnd.line, selEnd.ch) - endSegX;
             }
             // In the column selection mode sort the begin and end of the selection,
             // this makes the painting code simpler.
@@ -314,63 +431,87 @@ void QSynEditPainter::computeSelectionInfo()
     }
 }
 
-void QSynEditPainter::getDrawingColors(bool selected, QColor &foreground, QColor &background)
+void QSynEditPainter::getDrawingColors(const RowPaintContext &ctx, bool selected, QColor &foreground, QColor &background)
 {
     if (selected) {
-        if (mSelectionForeground.isValid())
-            foreground = mSelectionForeground;
+        if (ctx.selectionForeground.isValid())
+            foreground = ctx.selectionForeground;
         else
-            foreground = mForeground;
-        if (mSelectionBackground.isValid())
-            background = mSelectionBackground;
+            foreground = ctx.foreground;
+        if (ctx.selectionBackground.isValid())
+            background = ctx.selectionBackground;
         else
-            background = mBackground;
+            background = ctx.background;
     } else {
-        foreground = mForeground;
-        background = mBackground;
+        foreground = ctx.foreground;
+        background = ctx.background;
     }
 }
 
-int QSynEditPainter::fixXValue(int xpos)
+int QSynEditPainter::lineXToWidgetX(int segmentStartX, int xpos)
 {
-    return mEdit->textOffset() + xpos;
+    return mEdit->textOffset() + xpos - segmentStartX;
 }
 
-void QSynEditPainter::paintLine()
+void QSynEditPainter::appendTokenBackground(RowPaintContext &ctx,
+                                            const TokenBackgroundInfo &info)
 {
-    QRect rect = mRcLine;
-    for (int i=0;i<mLineTokenBackgrounds.length();i++) {
-        rect.setX(mLineTokenBackgrounds[i].left);
-        rect.setWidth(mLineTokenBackgrounds[i].width);
-        mPainter->fillRect(rect, mLineTokenBackgrounds[i].background);
+    if (info.width <= 0)
+        return;
+    if (!ctx.tokenBackgrounds.isEmpty()) {
+        TokenBackgroundInfo &last = ctx.tokenBackgrounds.last();
+        int lastRight = last.left + last.width;
+        int infoRight = info.left + info.width;
+        if (last.background == info.background
+                && last.left <= infoRight && info.left <= lastRight) {
+            int left = std::min(last.left, info.left);
+            last.width = std::max(lastRight, infoRight) - left;
+            last.left = left;
+            return;
+        }
+    }
+    ctx.tokenBackgrounds.append(info);
+}
+
+void QSynEditPainter::flushRowTokens(RowPaintContext &ctx)
+{
+    PaintProfileScope profileScope("flushRowTokens");
+    QRect rect = ctx.rcRow;
+    for (int i=0;i<ctx.tokenBackgrounds.length();i++) {
+        rect.setX(ctx.tokenBackgrounds[i].left);
+        rect.setWidth(ctx.tokenBackgrounds[i].width);
+        PaintProfileScope fillScope("fillTokenBackground");
+        mPainter->fillRect(rect, ctx.tokenBackgrounds[i].background);
     }
 
     QFont font;
     QFontMetrics fm{font};
-    int lineHeight = mRcLine.height();
-    for (int i=0;i<mLineTokens.length();i++) {
-        if (font!=mLineTokens[i].font) {
-            font = mLineTokens[i].font;
+    int lineHeight = ctx.rcRow.height();
+    for (int i=0;i<ctx.tokens.length();i++) {
+        if (font!=ctx.tokens[i].font) {
+            font = ctx.tokens[i].font;
             fm = QFontMetrics{font};
         }
         int fontHeight = fm.descent() + fm.ascent();
         int linePadding = (lineHeight - fontHeight) / 2;
-        int nY = mRcLine.bottom() - linePadding - fm.descent();
+        int y = ctx.rcRow.bottom() - linePadding - fm.descent();
         if (font!=mPainter->font())
             mPainter->setFont(font);
-        QPen pen(mLineTokens[i].foreground);
+        QPen pen(ctx.tokens[i].foreground);
         if (pen!=mPainter->pen())
             mPainter->setPen(pen);
-        mPainter->drawText(mLineTokens[i].left,nY, mLineTokens[i].token);
+        PaintProfileScope drawScope("drawText");
+        mPainter->drawText(ctx.tokens[i].left,y, ctx.tokens[i].token);
     }
-    mLineTokens.clear();
-    mLineTokenBackgrounds.clear();
+    ctx.tokens.clear();
+    ctx.tokenBackgrounds.clear();
 }
 
 void QSynEditPainter::paintToken(
+        RowPaintContext &ctx,
         const QString& lineText,
         const QList<int> &glyphStartCharList,
-        const QList<int> &glyphStartPositionList,
+        const QList<int> &glyphStartXList,
         int startGlyph,
         int endGlyph,
         int tokenWidth, int tokenLeft,
@@ -379,60 +520,64 @@ void QSynEditPainter::paintToken(
         QColor background,
         const QFont& font, bool showGlyphs)
 {
+    PaintProfileScope profileScope("paintToken");
     bool startPaint;
     int tokenRight = tokenWidth+tokenLeft;
 
-    if (last >= first && mRcToken.right() > mRcToken.left()) {
-        int nX = fixXValue(first);
+    if (last >= first && ctx.rcToken.right() > ctx.rcToken.left()) {
+        int x = lineXToWidgetX(ctx.segmentStartX, first);
         first -= tokenLeft;
         last -= tokenLeft;
-        QRect rcTokenBack = mRcToken;
+        QRect rcTokenBack = ctx.rcToken;
         TokenBackgroundInfo backInfo;
         backInfo.left=rcTokenBack.left();
         backInfo.width=rcTokenBack.width();
         backInfo.background=background;
-        mLineTokenBackgrounds.append(backInfo);
+        appendTokenBackground(ctx, backInfo);
         //mPainter->fillRect(rcTokenBack,mPainter->brush());
         if (first > tokenWidth) {
         } else {
-            int tokenWidth=0;
+            int accWidth=0;
             startPaint = false;
             for (int i=startGlyph; i<endGlyph;i++) {
                 int glyphStart = glyphStartCharList[i];
                 int glyphLen = calcSegmentInterval(glyphStartCharList,lineText.length(),i);
                 QString glyph = lineText.mid(glyphStart,glyphLen);
-                int glyphWidth = calcSegmentInterval(glyphStartPositionList, tokenRight, i);
-                if (tokenWidth+glyphWidth>first) {
+                int glyphWidth = calcSegmentInterval(glyphStartXList, tokenRight, i);
+                if (accWidth+glyphWidth>first) {
                     if (!startPaint ) {
-                        nX-= (first - tokenWidth - 1) ;
+                        x-= (first - accWidth - 1) ;
                         startPaint = true;
                     }
                 }
                 if (startPaint) {
                     bool drawed = false;
-                    if (mEdit->mOptions.testFlag(EditorOption::LigatureSupport))  {
-                        bool tryLigature = false;
-                        if (glyph.length()==0) {
-                        } else if (glyph.length()==1 && glyph.front().unicode()<=32){
-                        } else if (mEdit->mOptions.testFlag(EditorOption::ForceMonospace)
-                                   && glyphWidth != mPainter->fontMetrics().horizontalAdvance(glyph)) {
-                        } else {
-                            tryLigature = true;
+                    bool ligaturesEnabled = mEdit->mOptions.testFlag(EditorOption::LigatureSupport);
+                    if (ligaturesEnabled || isAsciiGlyph(glyph))  {
+                        bool tryMerge = !ligaturesEnabled;
+                        if (ligaturesEnabled) {
+                            if (glyph.length()==0) {
+                            } else if (glyph.length()==1 && glyph.front().unicode()<=32){
+                            } else if (mEdit->mOptions.testFlag(EditorOption::ForceMonospace)
+                                       && glyphWidth != mPainter->fontMetrics().horizontalAdvance(glyph)) {
+                            } else {
+                                tryMerge = true;
+                            }
                         }
-                        if (tryLigature) {
+                        if (tryMerge) {
                             QString textToPaint = glyph;
-                            while(i+1<endGlyph && tokenWidth + glyphWidth < last) {
-                                int glyphStart = glyphStartCharList[i+1];
-                                int glyphLen = calcSegmentInterval(glyphStartCharList,lineText.length(),i+1);
-                                QString glyph2 = lineText.mid(glyphStart,glyphLen);
-                                // if (!OperatorGlyphs.contains(glyph))
-                                //     break;
+                            while(i+1<endGlyph && accWidth + glyphWidth < last) {
+                                int nextGlyphStart = glyphStartCharList[i+1];
+                                int nextGlyphLen = calcSegmentInterval(glyphStartCharList,lineText.length(),i+1);
+                                QString glyph2 = lineText.mid(nextGlyphStart,nextGlyphLen);
+                                if (!ligaturesEnabled && !isAsciiGlyph(glyph2))
+                                    break;
                                 if ( glyph2.length()<1
                                      ||
                                      (glyph2.length()==1
                                       && glyph2.front().unicode()<=32))
                                     break;
-                                int glyph2Width = calcSegmentInterval(glyphStartPositionList, tokenRight, i+1);
+                                int glyph2Width = calcSegmentInterval(glyphStartXList, tokenRight, i+1);
                                 if (mEdit->mOptions.testFlag(EditorOption::ForceMonospace)) {
                                     if (glyph2Width != mPainter->fontMetrics().horizontalAdvance(glyph2)) {
                                         break;
@@ -443,11 +588,16 @@ void QSynEditPainter::paintToken(
                                 textToPaint += glyph2;
                             }
                             TokenTextInfo tokenInfo;
-                            tokenInfo.left = nX;
+                            tokenInfo.left = x;
                             tokenInfo.token = textToPaint;
                             tokenInfo.foreground=foreground;
                             tokenInfo.font = font;
-                            mLineTokens.append(tokenInfo);
+                            if (!ligaturesEnabled) {
+                                tokenInfo.font.setStyleStrategy(
+                                            QFont::StyleStrategy(tokenInfo.font.styleStrategy()
+                                                                 | QFont::PreferNoShaping));
+                            }
+                            ctx.tokens.append(tokenInfo);
                             drawed = true;
                         }
                     }
@@ -470,31 +620,32 @@ void QSynEditPainter::paintToken(
                             }
                             if (textToPaint!=" " && textToPaint!="\t") {
                                 TokenTextInfo tokenInfo;
-                                tokenInfo.left = nX+padding;
+                                tokenInfo.left = x+padding;
                                 tokenInfo.token = textToPaint;
                                 tokenInfo.foreground=foreground;
                                 tokenInfo.font = font;
-                                mLineTokens.append(tokenInfo);
+                                ctx.tokens.append(tokenInfo);
                             }
                         }
                     }
-                    nX += glyphWidth;
+                    x += glyphWidth;
                 }
-                tokenWidth += glyphWidth;
-                if (tokenWidth >= last)
+                accWidth += glyphWidth;
+                if (accWidth >= last)
                     break;
             }
         }
 
-        mRcToken.setLeft(mRcToken.right()+1);
+        ctx.rcToken.setLeft(ctx.rcToken.right()+1);
     }
 }
 
-void QSynEditPainter::paintEditAreas(const EditingAreaList &areaList)
+void QSynEditPainter::paintEditAreas(RowPaintContext &ctx, const EditingAreaList &areaList)
 {
+    PaintProfileScope profileScope("paintEditAreas");
     QRect rc;
     int x1,x2;
-    rc=mRcLine;
+    rc=ctx.rcRow;
     rc.setBottom(rc.bottom()-1);
     for (const PEditingArea& p:areaList) {
         int penWidth;
@@ -523,8 +674,8 @@ void QSynEditPainter::paintEditAreas(const EditingAreaList &areaList)
           x2 = mRight;
         else
           x2 = p->endX;
-        rc.setLeft(fixXValue(x1));
-        rc.setRight(fixXValue(x2));
+        rc.setLeft(lineXToWidgetX(ctx.segmentStartX, x1));
+        rc.setRight(lineXToWidgetX(ctx.segmentStartX, x2));
         QPen pen;
         pen.setColor(p->color);
         pen.setWidthF(penWidth);
@@ -574,33 +725,35 @@ void QSynEditPainter::paintEditAreas(const EditingAreaList &areaList)
     }
 }
 
-void QSynEditPainter::paintHighlightToken(const QString& lineText,
+void QSynEditPainter::paintHighlightToken(RowPaintContext &ctx,
+                                          const QString& lineText,
                                           const QList<int> &glyphStartCharList,
                                           const QList<int> &glyphStartPositionsList,
-                                          bool bFillToEOL)
+                                          bool fillToEOL)
 {
+    PaintProfileScope profileScope("paintHighlightToken");
     bool isComplexToken;
-    int nC1, nC2, nC1Sel, nC2Sel;
-    bool bU1, bSel, bU2;
+    int colStart, colEnd, colSelStart, colSelEnd;
+    bool unselBefore, hasSelected, unselAfter;
     // Compute some helper variables.
-    nC1 = std::max(mLeft, mTokenAccu.left);
-    nC2 = std::min(mRight, mTokenAccu.left + mTokenAccu.width);
-    if (mHasSelectionInLine) {
-        bU1 = (nC1 < mLineSelStart);
-        bSel = (nC1 < mLineSelEnd) && (nC2 >= mLineSelStart);
-        bU2 = (nC2 >= mLineSelEnd);
-        isComplexToken = bSel && (bU1 || bU2);
+    colStart = std::max(ctx.tokenClipLeft, ctx.tokenAccu.left);
+    colEnd = std::min(ctx.tokenClipRight, ctx.tokenAccu.left + ctx.tokenAccu.width);
+    if (ctx.hasSelectionInRow) {
+        unselBefore = (colStart < ctx.rowSelStart);
+        hasSelected = (colStart < ctx.rowSelEnd) && (colEnd >= ctx.rowSelStart);
+        unselAfter = (colEnd >= ctx.rowSelEnd);
+        isComplexToken = hasSelected && (unselBefore || unselAfter);
     } else {
-        bSel = false;
+        hasSelected = false;
         isComplexToken = false;
-        bU1 = false;
-        bU2 = false;
+        unselBefore = false;
+        unselAfter = false;
     }
     // Any token chars accumulated?
-    if (mTokenAccu.width > 0) {
+    if (ctx.tokenAccu.width > 0) {
         // Initialize the colors and the font style.
-        mBackground = mTokenAccu.background;
-        mForeground = mTokenAccu.foreground;
+        ctx.background = ctx.tokenAccu.background;
+        ctx.foreground = ctx.tokenAccu.foreground;
 
         //        if (bSpecialLine && mEdit->mOptions.testFlag(eoSpecialLineDefaultFg))
 //            colFG = TokenAccu.FG;
@@ -609,194 +762,242 @@ void QSynEditPainter::paintHighlightToken(const QString& lineText,
         // Paint the chars
         if (isComplexToken) {
             // first unselected part of the token
-            if (bU1) {
-                QColor foreground,background;
-                getDrawingColors(false,foreground,background);
-                mRcToken.setRight(fixXValue(mLineSelStart));
+            if (unselBefore) {
+                QColor unselectedForeground,unselectedBackground;
+                getDrawingColors(ctx, false,unselectedForeground,unselectedBackground);
+                ctx.rcToken.setRight(lineXToWidgetX(ctx.segmentStartX, ctx.rowSelStart));
                 paintToken(
+                            ctx,
                             lineText,
                             glyphStartCharList,
                             glyphStartPositionsList,
-                            mTokenAccu.startGlyph,
-                            mTokenAccu.endGlyph,
-                            mTokenAccu.width,mTokenAccu.left,nC1,mLineSelStart,
-                            foreground,background,
-                            mTokenAccu.font, mTokenAccu.showSpecialGlyphs);
+                            ctx.tokenAccu.startGlyph,
+                            ctx.tokenAccu.endGlyph,
+                            ctx.tokenAccu.width,ctx.tokenAccu.left,colStart,ctx.rowSelStart,
+                            unselectedForeground,unselectedBackground,
+                            ctx.tokenAccu.font, ctx.tokenAccu.showSpecialGlyphs);
             }
             // selected part of the token
             QColor foreground,background;
-            getDrawingColors(true,foreground,background);
-            nC1Sel = std::max(mLineSelStart, nC1);
-            nC2Sel = std::min(mLineSelEnd, nC2);
-            mRcToken.setRight(fixXValue(nC2Sel));
+            getDrawingColors(ctx, true,foreground,background);
+            colSelStart = std::max(ctx.rowSelStart, colStart);
+            colSelEnd = std::min(ctx.rowSelEnd, colEnd);
+            ctx.rcToken.setRight(lineXToWidgetX(ctx.segmentStartX, colSelEnd));
             paintToken(
+                        ctx,
                         lineText,
                         glyphStartCharList,
                         glyphStartPositionsList,
-                        mTokenAccu.startGlyph,
-                        mTokenAccu.endGlyph,
-                        mTokenAccu.width, mTokenAccu.left, nC1Sel, nC2Sel,
+                        ctx.tokenAccu.startGlyph,
+                        ctx.tokenAccu.endGlyph,
+                        ctx.tokenAccu.width, ctx.tokenAccu.left, colSelStart, colSelEnd,
                         foreground,background,
-                        mTokenAccu.font, mTokenAccu.showSpecialGlyphs);
+                        ctx.tokenAccu.font, ctx.tokenAccu.showSpecialGlyphs);
             // second unselected part of the token
-            if (bU2) {
-                QColor foreground,background;
-                getDrawingColors(false,foreground,background);
-                mRcToken.setRight(fixXValue(nC2));
+            if (unselAfter) {
+                QColor unselectedForeground,unselectedBackground;
+                getDrawingColors(ctx, false,unselectedForeground,unselectedBackground);
+                ctx.rcToken.setRight(lineXToWidgetX(ctx.segmentStartX, colEnd));
                 paintToken(
+                            ctx,
                             lineText,
                             glyphStartCharList,
                             glyphStartPositionsList,
-                            mTokenAccu.startGlyph,
-                            mTokenAccu.endGlyph,
-                            mTokenAccu.width, mTokenAccu.left, mLineSelEnd, nC2,
-                            foreground,background,
-                            mTokenAccu.font, mTokenAccu.showSpecialGlyphs);
+                            ctx.tokenAccu.startGlyph,
+                            ctx.tokenAccu.endGlyph,
+                            ctx.tokenAccu.width, ctx.tokenAccu.left, ctx.rowSelEnd, colEnd,
+                            unselectedForeground,unselectedBackground,
+                            ctx.tokenAccu.font, ctx.tokenAccu.showSpecialGlyphs);
             }
         } else {
             QColor foreground,background;
-            getDrawingColors(bSel,foreground,background);
-            mRcToken.setRight(fixXValue(nC2));
+            getDrawingColors(ctx, hasSelected,foreground,background);
+            ctx.rcToken.setRight(lineXToWidgetX(ctx.segmentStartX, colEnd));
             paintToken(
+                        ctx,
                         lineText,
                         glyphStartCharList,
                         glyphStartPositionsList,
-                        mTokenAccu.startGlyph,
-                        mTokenAccu.endGlyph,
-                        mTokenAccu.width, mTokenAccu.left, nC1, nC2,
+                        ctx.tokenAccu.startGlyph,
+                        ctx.tokenAccu.endGlyph,
+                        ctx.tokenAccu.width, ctx.tokenAccu.left, colStart, colEnd,
                         foreground,background,
-                        mTokenAccu.font, mTokenAccu.showSpecialGlyphs);
+                        ctx.tokenAccu.font, ctx.tokenAccu.showSpecialGlyphs);
         }
     }
 
     // Fill the background to the end of this line if necessary.
-    if (bFillToEOL && mRcToken.left() < mRcLine.right()) {
-        if (mIsSpecialLine && mSpecialLineBackground.isValid())
-            mBackground = mSpecialLineBackground;
+    if (fillToEOL && ctx.rcToken.left() < ctx.rcRow.right()) {
+        if (ctx.isSpecialLine && ctx.specialLineBackground.isValid())
+            ctx.background = ctx.specialLineBackground;
         else
-            mBackground = colEditorBG();
+            ctx.background = lineBackgroundColor(ctx.isCurrentLine);
         QColor foreground,background;
-        if (mHasSelectionInLine) {
-            getDrawingColors(mIsLineEndSelected,foreground,background);
-            mRcToken.setRight(mRcLine.right());
-            //mPainter->fillRect(mRcToken,mPainter->brush());
+        if (ctx.hasSelectionInRow) {
+            getDrawingColors(ctx, ctx.isRowEndSelected,foreground,background);
+            ctx.rcToken.setRight(ctx.rcRow.right());
+            //mPainter->fillRect(ctx.rcToken,mPainter->brush());
         }  else {
-            getDrawingColors(false,foreground,background);
-            mRcToken.setRight(mRcLine.right());
-            //mPainter->fillRect(mRcToken,mPainter->brush());
+            getDrawingColors(ctx, false,foreground,background);
+            ctx.rcToken.setRight(ctx.rcRow.right());
+            //mPainter->fillRect(ctx.rcToken,mPainter->brush());
         }
         TokenBackgroundInfo backInfo;
-        backInfo.left=mRcToken.left();
-        backInfo.width=mRcToken.width();
+        backInfo.left=ctx.rcToken.left();
+        backInfo.width=ctx.rcToken.width();
         backInfo.background=background;
-        mLineTokenBackgrounds.append(backInfo);
+        appendTokenBackground(ctx, backInfo);
     }
-    if (bFillToEOL) {
-        paintLine();
+    if (fillToEOL) {
+        flushRowTokens(ctx);
     }
+}
+
+PaintHighlightToken QSynEditPainter::makeHighlightToken(
+        const RowPaintContext &ctx, int ch, const QString &text,
+        PTokenAttribute attr, TokenType tokenType)
+{
+    PaintHighlightToken result;
+    result.ch = ch;
+    result.text = text;
+    result.attr = attr;
+    result.tokenType = tokenType;
+    if (attr) {
+        result.foreground = attr->foreground();
+        result.background = attr->background();
+        result.style = attr->styles();
+    } else {
+        result.foreground = ctx.foreground;
+        result.background = ctx.background;
+        result.style = getFontStyles(mEdit->font());
+    }
+    return result;
+}
+
+PaintHighlightTokenList QSynEditPainter::prepareHighlightTokens(
+        RowPaintContext &ctx, int line, const QString &lineText)
+{
+    PaintProfileScope profileScope("prepareTokens");
+    PaintHighlightTokenList result;
+    PSyntaxer syntaxer = mEdit->mSyntaxer->createInstance();
+    mEdit->startParseLine(syntaxer.get(), line, lineText);
+    while (!syntaxer->eol()) {
+        QString token = syntaxer->getToken();
+        int tokenStartChar = syntaxer->getTokenPos();
+        if (token.isEmpty()) {
+            syntaxer->next();
+            continue;
+        }
+        PTokenAttribute attr = syntaxer->getTokenAttribute();
+        TokenType tokenType = syntaxer->getTokenType();
+        if (token == "[" || token == "(" || token == "{") {
+            PSyntaxState rangeState = syntaxer->getState();
+            getBraceColorAttr(rangeState->bracketLevel + rangeState->braceLevel
+                              + rangeState->parenthesisLevel, attr, tokenType);
+        } else if (token == "]" || token == ")" || token == "}") {
+            PSyntaxState rangeState = syntaxer->getState();
+            getBraceColorAttr(rangeState->bracketLevel + rangeState->braceLevel
+                              + rangeState->parenthesisLevel + 1, attr, tokenType);
+        }
+        result.append(makeHighlightToken(ctx, tokenStartChar, token, attr,
+                                         tokenType));
+        syntaxer->next();
+    }
+    {
+        PaintProfileScope callbackScope("prepareCallback");
+        mEdit->mPaintHighlightTokensPreparer(line, result);
+    }
+    return result;
 }
 
 // Store the token chars with the attributes in the TokenAccu
 // record. This will paint any chars already stored if there is
 // a (visible) change in the attributes.
 void QSynEditPainter::addHighlightToken(
+        RowPaintContext &ctx,
         const QString& lineText,
-        const QString& token, int tokenLeft,
-        int line, PTokenAttribute attri, bool showGlyphs,
+        const PaintHighlightToken &highlightToken, int tokenLeft,
+        bool showGlyphs,
         const QList<int> &glyphStartCharList,
         int tokenStartChar,
         int tokenEndChar,
-        bool calcGlyphPosition,
-        QList<int> &glyphStartPositionList,
+        bool recomputeGlyphPositions,
+        QList<int> &glyphStartXList,
         int &tokenWidth)
 {
+    PaintProfileScope profileScope("addHighlightToken");
     int tokenRight;
     int startGlyph, endGlyph;
-    if (!calcGlyphPosition) {
+    if (!recomputeGlyphPositions) {
         tokenRight = std::max(0,tokenLeft);
         startGlyph = searchForSegmentIdx(glyphStartCharList,lineText.length(),tokenStartChar);
         endGlyph = searchForSegmentIdx(glyphStartCharList,lineText.length(),tokenEndChar);
         for (int i=startGlyph;i<endGlyph;i++) {
-            int gWidth = calcSegmentInterval(glyphStartPositionList, mCurrentLineWidth, i);
+            int gWidth = calcSegmentInterval(glyphStartXList, ctx.lineWidth, i);
             tokenRight += gWidth;
         }
         tokenWidth = tokenRight-tokenLeft;
-        if (tokenRight<mLeft) {
+        if (tokenRight<ctx.tokenClipLeft) {
             return;
         }
     }
-    QColor foreground, background;
-    FontStyles style;
-
-    if (attri) {
-        foreground = attri->foreground();
-        background = attri->background();
-        style = attri->styles();
-    } else {
-        foreground = mForeground;
-        background = mBackground;
-        style = getFontStyles(mEdit->font());
-    }
-
-//    if (!Background.isValid() || (edit->mActiveLineColor.isValid() && bCurrentLine)) {
-//        Background = colEditorBG();
-//    }
-
-    mEdit->onPreparePaintHighlightToken(line,mEdit->mSyntaxer->getTokenPos(),
-        token,attri,style,foreground,background);
+    QColor foreground = highlightToken.foreground;
+    QColor background = highlightToken.background;
+    FontStyles style = highlightToken.style;
 
     if (!background.isValid() ) {
-        background = colEditorBG();
+        background = lineBackgroundColor(ctx.isCurrentLine);
     }
     if (!foreground.isValid()) {
         foreground = mEdit->mForegroundColor;
     }
 
-    if (mIsSpecialLine) {
-        if (mSpecialLineForeground.isValid())
-            foreground = mSpecialLineForeground;
-        if (mSpecialLineBackground.isValid())
-            background = mSpecialLineBackground;
+    if (ctx.isSpecialLine) {
+        if (ctx.specialLineForeground.isValid())
+            foreground = ctx.specialLineForeground;
+        if (ctx.specialLineBackground.isValid())
+            background = ctx.specialLineBackground;
     }
 
     // Do we have to paint the old chars first, or can we just append?
-    bool bCanAppend = false;
-    bool bInitFont = (mTokenAccu.width==0);
-    if (mTokenAccu.width > 0 ) {
+    bool canAppend = false;
+    bool initFont = (ctx.tokenAccu.width==0);
+    if (ctx.tokenAccu.width > 0 ) {
         // font style must be the same or token is only spaces
-        if (mTokenAccu.style != style) {
-            bInitFont = true;
+        if (ctx.tokenAccu.style != style) {
+            initFont = true;
         } else {
             if (
-                (showGlyphs == mTokenAccu.showSpecialGlyphs) &&
+                (showGlyphs == ctx.tokenAccu.showSpecialGlyphs) &&
               // background color must be the same and
-                (mTokenAccu.background == background) &&
+                (ctx.tokenAccu.background == background) &&
               // foreground color must be the same or token is only spaces
-              (mTokenAccu.foreground == foreground)) {
-                bCanAppend = true;
+              (ctx.tokenAccu.foreground == foreground)) {
+                canAppend = true;
             }
         }
         // If we can't append it, then we have to paint the old token chars first.
-        if (!bCanAppend)
-            paintHighlightToken(lineText, glyphStartCharList, glyphStartPositionList, false);
+        if (!canAppend)
+            paintHighlightToken(ctx, lineText, glyphStartCharList, glyphStartXList, false);
     }
-    if (bInitFont) {
-        mTokenAccu.style = style;
-        mTokenAccu.font = mEdit->font();
-        mTokenAccu.font.setBold(style & FontStyle::fsBold);
-        mTokenAccu.font.setItalic(style & FontStyle::fsItalic);
-        mTokenAccu.font.setStrikeOut(style & FontStyle::fsStrikeOut);
-        mTokenAccu.font.setUnderline(style & FontStyle::fsUnderline);
+    if (initFont) {
+        ctx.tokenAccu.style = style;
+        ctx.tokenAccu.font = mEdit->font();
+        ctx.tokenAccu.font.setBold(style & FontStyle::fsBold);
+        ctx.tokenAccu.font.setItalic(style & FontStyle::fsItalic);
+        ctx.tokenAccu.font.setStrikeOut(style & FontStyle::fsStrikeOut);
+        ctx.tokenAccu.font.setUnderline(style & FontStyle::fsUnderline);
     }
     //calculate width of the token ( and update it's glyph start positions )
-    if (calcGlyphPosition) {
-        tokenWidth = mEdit->mDocument->mGlyphCalculator.updateGlyphStartPositionList(
+    if (recomputeGlyphPositions) {
+        PaintProfileScope glyphScope("glyphLayout");
+        tokenWidth = mEdit->mGlyphCalculator.updateGlyphStartPositionList(
                     lineText,
                     glyphStartCharList,
                     tokenStartChar,
                     tokenEndChar,
-                    QFontMetrics(mTokenAccu.font),
-                    glyphStartPositionList,
+                    QFontMetrics(ctx.tokenAccu.font),
+                    glyphStartXList,
                     tokenLeft,
                     tokenRight,
                     startGlyph,
@@ -804,25 +1005,26 @@ void QSynEditPainter::addHighlightToken(
     }
 
     // Only accumulate tokens if it's visible.
-    if (tokenLeft < mRight && tokenRight>mLeft) {
-        if (bCanAppend) {
-            mTokenAccu.width += tokenWidth;
-            Q_ASSERT(startGlyph == mTokenAccu.endGlyph);
-            mTokenAccu.endGlyph = endGlyph;
+    if (tokenLeft < ctx.tokenClipRight && tokenRight > ctx.tokenClipLeft) {
+        if (canAppend) {
+            ctx.tokenAccu.width += tokenWidth;
+            Q_ASSERT(startGlyph == ctx.tokenAccu.endGlyph);
+            ctx.tokenAccu.endGlyph = endGlyph;
         } else {
-            mTokenAccu.width = tokenWidth;
-            mTokenAccu.left = tokenLeft;
-            mTokenAccu.startGlyph = startGlyph;
-            mTokenAccu.endGlyph = endGlyph;
-            mTokenAccu.foreground = foreground;
-            mTokenAccu.background = background;
-            mTokenAccu.showSpecialGlyphs = showGlyphs;
+            ctx.tokenAccu.width = tokenWidth;
+            ctx.tokenAccu.left = tokenLeft;
+            ctx.tokenAccu.startGlyph = startGlyph;
+            ctx.tokenAccu.endGlyph = endGlyph;
+            ctx.tokenAccu.foreground = foreground;
+            ctx.tokenAccu.background = background;
+            ctx.tokenAccu.showSpecialGlyphs = showGlyphs;
         }
     }
 }
 
 void QSynEditPainter::paintFoldAttributes()
 {
+    PaintProfileScope profileScope("paintFoldAttributes");
     // Paint indent guides. Use folds to determine indent value of these
     // Use a separate loop so we can use a custom pen
     // Paint indent guides using custom pen
@@ -840,48 +1042,52 @@ void QSynEditPainter::paintFoldAttributes()
         QPen oldPen = mPainter->pen();
 
         // Now loop through all the lines. The indices are valid for Lines.
+        int line, segment;
+        seekFromAnchor(mFirstRow, line, segment);
         for (int row = mFirstRow; row<=mLastRow;row++) {
-            int vLine = mEdit->rowToLine(row);
-            if (vLine >= mEdit->mDocument->count())
+            if (line >= mDocument->count())
                 break;
-            int X;
+            // indent guides are segment-relative: resolve this row's own
+            // segment start (0 without word wrap)
+            int segmentStartX = mEdit->wrapLayout(line).segmentStartXs[segment];
+            int x;
             // Set vertical coord
-            int Y = (row-1) * mEdit->mTextHeight - mEdit->mTopPos; // limit inside clip rect
-            if (mEdit->mTextHeight % 2 == 1 && vLine % 2 == 0) {
-                Y++;
+            int y = row * mEdit->mTextHeight - mEdit->mTopPos; // limit inside clip rect
+            if (mEdit->mTextHeight % 2 == 1 && line % 2 == 0) {
+                y++;
             }
-            int lineIndent = mEdit->getLineIndent(mEdit->mDocument->getLine(vLine));
+            int lineIndent = mEdit->getLineIndent(mDocument->getLine(line));
             int indentLevel = 0 ;
             int tabSteps = 0;
             while (tabSteps < lineIndent) {
-                X = tabSteps * mEdit->mDocument->spaceWidth() + mEdit->textOffset() - 1;
+                x = tabSteps * mEdit->spaceWidth() + mEdit->textOffset() - segmentStartX - 1;
                 tabSteps+=mEdit->tabSize();
                 indentLevel++ ;
                 if (mEdit->mCodeFolding.rainbowIndentGuides) {
                     PTokenAttribute attr = mEdit->mSyntaxer->symbolAttribute();
-                    getRainbowColorAttr(indentLevel,attr);
+                    getRainbowColorAttr(indentLevel, attr, TokenType::Symbol);
                     paintColor = attr->foreground();
                 }
                 if (mEdit->mCodeFolding.rainbowIndents) {
                     PTokenAttribute attr = mEdit->mSyntaxer->symbolAttribute();
-                    getRainbowColorAttr(indentLevel,attr);
+                    getRainbowColorAttr(indentLevel, attr, TokenType::Symbol);
                     gradientStart=attr->foreground();
                     attr = mEdit->mSyntaxer->symbolAttribute();
-                    getBraceColorAttr(indentLevel+1,attr);
+                    getBraceColorAttr(indentLevel+1, attr, TokenType::Symbol);
                     gradientStart=attr->foreground();
                 }
                 if (mEdit->mCodeFolding.fillIndents) {
-                    int X1;
+                    int x1;
                     if (tabSteps>lineIndent)
-                        X1 = lineIndent * mEdit->mDocument->spaceWidth() + mEdit->textOffset() - 1;
+                        x1 = lineIndent * mEdit->spaceWidth() + mEdit->textOffset() - segmentStartX - 1;
                     else
-                        X1 = tabSteps * mEdit->mDocument->spaceWidth() + mEdit->textOffset() - 1;
+                        x1 = tabSteps * mEdit->spaceWidth() + mEdit->textOffset() - segmentStartX - 1;
                     gradientStart.setAlpha(20);
                     gradientEnd.setAlpha(10);
-                    QLinearGradient gradient(X,Y,X1,Y);
+                    QLinearGradient gradient(x,y,x1,y);
                     gradient.setColorAt(1,gradientStart);
                     gradient.setColorAt(0,gradientEnd);
-                    mPainter->fillRect(X,Y,(X1-X),mEdit->mTextHeight,gradient);
+                    mPainter->fillRect(x,y,(x1-x),mEdit->mTextHeight,gradient);
                 }
 
                 // Move to top of vertical line
@@ -889,34 +1095,20 @@ void QSynEditPainter::paintFoldAttributes()
                     QPen dottedPen(Qt::PenStyle::DashLine);
                     dottedPen.setColor(paintColor);
                     mPainter->setPen(dottedPen);
-                    mPainter->drawLine(X,Y,X,Y+mEdit->mTextHeight);
+                    mPainter->drawLine(x,y,x,y+mEdit->mTextHeight);
                 }
             }
+            if (row < mLastRow && !mEdit->advanceLineSegment(line, segment))
+                break;
         }
         mPainter->setPen(oldPen);
     }
 
-    if (!mEdit->useCodeFolding())
-        return;
-
-    // Paint collapsed lines using changed pen
-    if (mEdit->mCodeFolding.showCollapsedLine) {
-        mPainter->setPen(mEdit->mCodeFolding.collapsedLineColor);
-        foreach(const PCodeBlock& block, mEdit->mCodeBlocks) {
-            if (block->collapsed && !block->parentCollapsed() &&
-                    (block->fromLine <= mLastLine) && (block->fromLine >= mFirstLine) ) {
-                // Get starting and end points
-                int Y = (mEdit->lineToRow(block->fromLine) - mEdit->yposToRow(0) + 1) * mEdit->mTextHeight - 1;
-                mPainter->drawLine(mClip.left(),Y, mClip.right(),Y);
-            }
-        }
-    }
-
 }
 
-void QSynEditPainter::getRainbowColorAttr(int level, PTokenAttribute &attr)
+void QSynEditPainter::getRainbowColorAttr(int level, PTokenAttribute &attr, TokenType tokenType)
 {
-    if (attr->tokenType() != TokenType::Symbol)
+    if (tokenType != TokenType::Symbol)
         return;
     PTokenAttribute oldAttr = attr;
     switch(level % 4) {
@@ -937,240 +1129,301 @@ void QSynEditPainter::getRainbowColorAttr(int level, PTokenAttribute &attr)
         attr = oldAttr;
 }
 
-void QSynEditPainter::getBraceColorAttr(int level, PTokenAttribute &attr)
+void QSynEditPainter::getBraceColorAttr(int level, PTokenAttribute &attr, TokenType tokenType)
 {
     if (!mEdit->mOptions.testFlag(EditorOption::ShowRainbowColor))
         return;
-    return getRainbowColorAttr(level, attr);
+    return getRainbowColorAttr(level, attr, tokenType);
 }
 
 void QSynEditPainter::paintLines()
 {
-    mEdit->mDocument->beginSetLinesWidth();
-    auto action = finally([this](){
-        mEdit->mDocument->endSetLinesWidth();
-    });
-    QString sLine; // the current line
-    QString sToken; // token info
+    PaintProfileScope profileScope("paintLines");
+    QString lineTextWithPreedit; // the current line
+    QString token; // token info
     int tokenLeft, tokenWidth;
     PTokenAttribute attr;
     EditingAreaList  areaList;
     PCodeBlock foldRange;
 //    PTokenAttribute preeditAttr;
 
-    // Initialize rcLine for drawing. Note that Top and Bottom are updated
-    // inside the loop. Get only the starting point for this.
-    mRcLine = mClip;
-    mRcLine.setBottom((mFirstRow - 1) * mEdit->mTextHeight - mEdit->mTopPos);
-    mTokenAccu.width = 0;
-    mTokenAccu.left = 0;
-    mTokenAccu.style = FontStyle::fsNone;
+    // Continuation-scan state: a line is scanned ONCE and the scan carries
+    // over across its wrap segments; a new line (or changed painted text -
+    // IME preedit) restarts it. The token accumulator is painted but never
+    // consumed at a row's end, so a token straddling a segment boundary
+    // (e.g. a long comment) paints its part in every segment it crosses.
+    int scanLine = -1;
+    QString scanText;
+    int scanTokenLeft = 0;
+    SynTokenAccu scanAccu;
+    PaintHighlightTokenList scanHighlights;
+    int scanHighlightIndex = 0;
+    QList<int> glyphStartCharList;
+    QList<int> glyphStartPositionsList;
+
     // Now loop through all the lines. The indices are valid for Lines.
     CharPos selectionBegin = mEdit->selBegin();
     CharPos selectionEnd= mEdit->selEnd();
+    // walk from the anchor: no row-index queries in the paint loop
+    int line, segment;
+    seekFromAnchor(mFirstRow, line, segment);
     for (int row = mFirstRow; row<=mLastRow; row++) {
-        int vLine = mEdit->rowToLine(row);
+        RowPaintContext ctx;
+        ctx.rcRow = mClip;
         bool lineTextChanged = false;
-        if (vLine >= mEdit->mDocument->count() && mEdit->mDocument->count() != 0)
+        if (line >= mDocument->count() && mDocument->count() != 0)
             break;
 
         // Get the line.
-        sLine = mEdit->lineText(vLine);
+        lineTextWithPreedit = mEdit->lineText(line);
         // determine whether will be painted with ActiveLineColor
         if (mEdit->mActiveSelectionMode == SelectionMode::Column) {
-            mIsCurrentLine = (vLine >= selectionBegin.line && vLine <= selectionEnd.line);
+            ctx.isCurrentLine = (line >= selectionBegin.line && line <= selectionEnd.line);
         } else {
-            mIsCurrentLine = (mEdit->mCaretY == vLine);
+            ctx.isCurrentLine = (mEdit->mCaretLine == line);
         }
-        if (mIsCurrentLine && !mEdit->mInputPreeditString.isEmpty()) {
-            int ch = mEdit->mDocument->charToGlyphStartChar(mEdit->mCaretY,mEdit->mCaretX);
-            sLine = sLine.left(ch) + mEdit->mInputPreeditString
-                    + sLine.mid(ch);
+        if (ctx.isCurrentLine && !mEdit->mInputPreeditString.isEmpty()) {
+            int ch = mDocument->charToGlyphStartChar(mEdit->mCaretLine,mEdit->mCaretCh);
+            lineTextWithPreedit = lineTextWithPreedit.left(ch) + mEdit->mInputPreeditString
+                    + lineTextWithPreedit.mid(ch);
             lineTextChanged = true;
         }
         // Initialize the text and background colors, maybe the line should
         // use special values for them.
-        mForeground = mEdit->mForegroundColor;
-        mBackground = colEditorBG();
-        mSpecialLineForeground = QColor();
-        mSpecialLineBackground = QColor();
-        mIsSpecialLine = mEdit->onGetSpecialLineColors(vLine, mSpecialLineForeground, mSpecialLineBackground);
+        ctx.foreground = mEdit->mForegroundColor;
+        ctx.background = lineBackgroundColor(ctx.isCurrentLine);
+        ctx.specialLineForeground = QColor();
+        ctx.specialLineBackground = QColor();
+        ctx.isSpecialLine = mEdit->onGetSpecialLineColors(line, ctx.specialLineForeground, ctx.specialLineBackground);
 
-        mSelectionForeground = mEdit->mSelectedForeground;
-        mSelectionBackground = mEdit->mSelectedBackground;
-        mEdit->onGetEditingAreas(vLine, areaList);
+        ctx.selectionForeground = mEdit->mSelectedForeground;
+        ctx.selectionBackground = mEdit->mSelectedBackground;
+        {
+            PaintProfileScope callbackScope("editingAreaCallback");
+            mEdit->onGetEditingAreas(line, areaList);
+        }
         // Get the information about the line selection. Three different parts
         // are possible (unselected before, selected, unselected after), only
         // unselected or only selected means bComplexLine will be FALSE. Start
         // with no selection, compute based on the visible columns.
-        mHasSelectionInLine = false;
-        mLineSelStart = 0;
-        mLineSelEnd = 0;
-        mIsLineEndSelected = false;
+        ctx.hasSelectionInRow = false;
+        ctx.rowSelStart = 0;
+        ctx.rowSelEnd = 0;
+        ctx.isRowEndSelected = false;
 
-        // Does the selection intersect the visible area?
-        if (bAnySelection && (row >= mSelStart.row) && (row <= mSelEnd.row)) {
+        // Segment bounds and the token/selection clip for this row (the
+        // selection block below already needs them). mLeft..mRight are the
+        // visible region in WIDGET x (segment-relative under word wrap);
+        // shift them into the line-absolute glyph-x frame of the segment
+        // bounds before intersecting. Without word wrap segmentStartX is 0
+        // and the visible region (carrying mLeftPos) rules; with word wrap
+        // mLeftPos is 0 and the segment bounds are the tighter side.
+        const WrapLayout *wrapLayout;
+        {
+            PaintProfileScope layoutScope("wrapLayout");
+            wrapLayout = &mEdit->wrapLayout(line);
+        }
+        const WrapLayout &wrap = *wrapLayout;
+        ctx.segmentStartX = wrap.segmentStartXs[segment];
+        if (segment+1 < wrap.segmentStartChars.count())
+            ctx.segmentEndX = wrap.segmentStartXs[segment+1]-1;
+        else
+            ctx.segmentEndX = INT_MAX;
+        ctx.tokenClipLeft = std::max(mLeft + ctx.segmentStartX, ctx.segmentStartX);
+        ctx.tokenClipRight = std::min(mRight + ctx.segmentStartX, ctx.segmentEndX);
+
+        // Does the selection intersect this row? Compared in (line,
+        // segment) space - no global-row conversion anywhere
+        bool onOrAfterSelStart = (line > mSelStart.line)
+                || (line == mSelStart.line && segment >= mSelStart.segment);
+        bool onOrBeforeSelEnd = (line < mSelEnd.line)
+                || (line == mSelEnd.line && segment <= mSelEnd.segment);
+        bool atSelStart = (line == mSelStart.line && segment == mSelStart.segment);
+        bool atSelEnd = (line == mSelEnd.line && segment == mSelEnd.segment);
+        if (anySelection && onOrAfterSelStart && onOrBeforeSelEnd) {
             // Default to a fully selected line. This is correct for the smLine
             // selection mode and a good start for the smNormal mode.
-            mHasSelectionInLine = true;
-            mLineSelStart = mLeft;
-            mLineSelEnd = mRight + 1;
+            ctx.hasSelectionInRow = true;
+            ctx.rowSelStart = ctx.tokenClipLeft;
+            ctx.rowSelEnd = ctx.tokenClipRight + 1;
             if ((mEdit->mActiveSelectionMode == SelectionMode::Column) ||
-                    ((mEdit->mActiveSelectionMode == SelectionMode::Normal) && (row == mSelStart.row)) ) {
-                int xpos = mSelStart.x;
-                if (xpos > mRight) {
-                    mLineSelStart = 0;
-                    mLineSelEnd = 0;
-                    mHasSelectionInLine = false;
-                } else if (xpos > mLeft) {
-                    mLineSelStart = xpos;
+                    ((mEdit->mActiveSelectionMode == SelectionMode::Normal) && atSelStart) ) {
+                // VisualPos.x is segment-relative under word wrap:
+                // bring it into the absolute glyph-x frame of the clip
+                // bounds (a no-op without word wrap)
+                int xpos = mSelStart.x + ctx.segmentStartX;
+                if (xpos > ctx.tokenClipRight) {
+                    ctx.rowSelStart = 0;
+                    ctx.rowSelEnd = 0;
+                    ctx.hasSelectionInRow = false;
+                } else if (xpos > ctx.tokenClipLeft) {
+                    ctx.rowSelStart = xpos;
                 }
             }
             if ( (mEdit->mActiveSelectionMode == SelectionMode::Column) ||
-                 ((mEdit->mActiveSelectionMode == SelectionMode::Normal) && (row == mSelEnd.row)) ) {
-                int xpos = mSelEnd.x;
-                if (xpos < mLeft) {
-                    mLineSelStart = 0;
-                    mLineSelEnd = 0;
-                    mHasSelectionInLine = false;
-                } else if (xpos < mRight) {
-                    mLineSelEnd = xpos;
+                 ((mEdit->mActiveSelectionMode == SelectionMode::Normal) && atSelEnd) ) {
+                int xpos = mSelEnd.x + ctx.segmentStartX;
+                if (xpos < ctx.tokenClipLeft) {
+                    ctx.rowSelStart = 0;
+                    ctx.rowSelEnd = 0;
+                    ctx.hasSelectionInRow = false;
+                } else if (xpos < ctx.tokenClipRight) {
+                    ctx.rowSelEnd = xpos;
                 }
             }
             if (mEdit->mActiveSelectionMode == SelectionMode::Normal) {
-                mIsLineEndSelected = (row>=mSelStart.row && row < mSelEnd.row);
+                ctx.isRowEndSelected = onOrAfterSelStart && !atSelEnd
+                        && onOrBeforeSelEnd;
             }
-        } //endif bAnySelection
+        } //endif anySelection
 
         // Update the rcLine rect to this line.
 //        rcLine.setTop(rcLine.bottom());
 //        rcLine.setBottom(rcLine.bottom()+edit->mTextHeight);
-        mRcLine.setTop((row - 1) * mEdit->mTextHeight - mEdit->mTopPos);
-        mRcLine.setHeight(mEdit->mTextHeight);
+        ctx.rcRow.setTop(row * mEdit->mTextHeight - mEdit->mTopPos);
+        ctx.rcRow.setHeight(mEdit->mTextHeight);
 
-        // if (mIsSpecialLine && colSpBG.isValid())
+        // if (ctx.isSpecialLine && colSpBG.isValid())
         //     colBG = colSpBG;
         // else
-        //     colBG = colEditorBG();
+        //     colBG = colEditorBG(ctx.isCurrentLine);
         // setDrawingColors(selToEnd);
         // mPainter->fillRect(rcLine,mPainter->brush());
 
-        mRcToken = mRcLine;
+        ctx.rcToken = ctx.rcRow;
 
-        QList<int> glyphStartCharList;
-        if (lineTextChanged) {
-            glyphStartCharList = mEdit->mDocument->getGlyphStartCharList(vLine,sLine);
-        } else {
-            glyphStartCharList = mEdit->mDocument->getGlyphStartCharList(vLine);
+        // Glyph x positions come from the layout cache (wrapLayout computes
+        // cold entries synchronously). They are recomputed only when the
+        // painted text differs from the document line (IME preedit); those
+        // positions describe the preedit text and must never be written
+        // back into the cache.
+        bool recomputeGlyphPositions = lineTextChanged;
+        if (!recomputeGlyphPositions)
+            ctx.lineWidth = wrap.totalWidth;
+        bool isLastSegment = (segment+1 == wrap.segmentStartChars.count());
+        if (line != scanLine || lineTextWithPreedit != scanText) {
+            // (re)start the scan: a new line, or the painted text changed.
+            // The layout fetch above is the last syntaxer use before the
+            // scan: nothing between here and the token loop may touch
+            // mSyntaxer, or the carried scan state would be clobbered.
+            scanLine = line;
+            scanText = lineTextWithPreedit;
+            if (lineTextChanged) {
+                glyphStartCharList = mDocument->getGlyphStartCharList(line,lineTextWithPreedit);
+            } else {
+                glyphStartCharList = mDocument->getGlyphStartCharList(line);
+            }
+            if (recomputeGlyphPositions) {
+                // same length, values recomputed while scanning tokens
+                glyphStartPositionsList = glyphStartCharList;
+            } else {
+                glyphStartPositionsList = wrap.glyphStartXList;
+            }
+            // Initialize highlighter with line text and range info. It is
+            // necessary because we probably did not scan to the end of the
+            // last line - the internal highlighter range might be wrong.
+            mEdit->startParseLine(mEdit->mSyntaxer.get(), line, lineTextWithPreedit);
+            scanHighlights.clear();
+            if (mEdit->mPaintHighlightTokensPreparer)
+                scanHighlights = prepareHighlightTokens(ctx, line, lineTextWithPreedit);
+            scanAccu.width = 0;
+            scanTokenLeft = 0;
+            scanHighlightIndex = 0;
         }
-        // Ensure the list has the right number of elements.
-        // Values in it doesn't matter, we'll recalculate them.
-        QList<int> glyphStartPositionsList;
-        bool lineWidthValid = mEdit->mDocument->lineWidthValid(vLine);
-        bool calculateGlyphPositions = ( lineTextChanged || !lineWidthValid);
-        if (calculateGlyphPositions) {
-            glyphStartPositionsList = glyphStartCharList;
-        } else {
-            glyphStartPositionsList = mEdit->mDocument->getGlyphStartPositionList(vLine);
-            mCurrentLineWidth = mEdit->mDocument->lineWidth(vLine);
-        }
-        // Initialize highlighter with line text and range info. It is
-        // necessary because we probably did not scan to the end of the last
-        // line - the internal highlighter range might be wrong.
-        mEdit->startParseLine(mEdit->mSyntaxer.get(), vLine, sLine);
+        // resume the carried scan; the accumulator may still hold a token
+        // painted (clipped) at the previous segment - it straddles the
+        // boundary and paints its remainder here
+        ctx.tokenAccu = scanAccu;
+        tokenLeft = scanTokenLeft;
         // Try to concatenate as many tokens as possible to minimize the count
         // of ExtTextOut calls necessary. This depends on the selection state
         // or the line having special colors. For spaces the foreground color
         // is ignored as well.
-        mTokenAccu.width = 0;
-        tokenLeft = 0;
-        // Test first whether anything of this token is visible.
-        while (!mEdit->mSyntaxer->eol()) {
-            sToken = mEdit->mSyntaxer->getToken();
-            if (sToken.isEmpty())  {
-                mEdit->mSyntaxer->next();
-                continue;
+        bool usePrepared = mEdit->mPaintHighlightTokensPreparer != nullptr;
+        int highlightIndex = scanHighlightIndex;
+        while (usePrepared ? highlightIndex < scanHighlights.size()
+                           : !mEdit->mSyntaxer->eol()) {
+            // Stop BEFORE consuming a token that starts past this row's
+            // right clip edge: the next wrap segment resumes the scan
+            // exactly at it. (Preedit lines compute glyph positions as
+            // they go and must scan to the end - the input method cache
+            // needs the whole line.)
+            if (!recomputeGlyphPositions && tokenLeft >= ctx.tokenClipRight)
+                break;
+            PaintHighlightToken highlightToken;
+            int tokenStartChar;
+            if (usePrepared) {
+                highlightToken = scanHighlights[highlightIndex++];
+                token = highlightToken.text;
+                tokenStartChar = highlightToken.ch;
+            } else {
+                token = mEdit->mSyntaxer->getToken();
+                if (token.isEmpty())  {
+                    mEdit->mSyntaxer->next();
+                    continue;
+                }
+                tokenStartChar = mEdit->mSyntaxer->getTokenPos();
+                attr = mEdit->mSyntaxer->getTokenAttribute();
+                TokenType tokenType = mEdit->mSyntaxer->getTokenType();
+                if (token == "[" || token == "(" || token == "{") {
+                    PSyntaxState rangeState = mEdit->mSyntaxer->getState();
+                    getBraceColorAttr(rangeState->bracketLevel
+                                      + rangeState->braceLevel
+                                      + rangeState->parenthesisLevel, attr, tokenType);
+                } else if (token == "]" || token == ")" || token == "}") {
+                    PSyntaxState rangeState = mEdit->mSyntaxer->getState();
+                    getBraceColorAttr(rangeState->bracketLevel
+                                      + rangeState->braceLevel
+                                      + rangeState->parenthesisLevel + 1, attr, tokenType);
+                }
+                highlightToken = makeHighlightToken(ctx, tokenStartChar, token, attr,
+                                                    tokenType);
             }
-            int tokenStartChar = mEdit->mSyntaxer->getTokenPos();
-            int tokenEndChar = tokenStartChar + sToken.length();
-
-            // It's at least partially visible. Get the token attributes now.
-            attr = mEdit->mSyntaxer->getTokenAttribute();
-
-            //rainbow parenthesis
-            if (sToken == "["
-                    || sToken == "("
-                    || sToken == "{"
-                    ) {
-                PSyntaxState rangeState = mEdit->mSyntaxer->getState();
-                getBraceColorAttr(rangeState->bracketLevel
-                                  +rangeState->braceLevel
-                                  +rangeState->parenthesisLevel
-                                  ,attr);
-            } else if (sToken == "]"
-                       || sToken == ")"
-                       || sToken == "}"
-                       ){
-                PSyntaxState rangeState = mEdit->mSyntaxer->getState();
-                getBraceColorAttr(rangeState->bracketLevel
-                                  +rangeState->braceLevel
-                                  +rangeState->parenthesisLevel+1,
-                                  attr);
-            }
-            //input method
-//            if (mIsCurrentLine && mEdit->mInputPreeditString.length()>0) {
-//                int startPos = mEdit->mSyntaxer->getTokenPos();
-//                int endPos = mEdit->mSyntaxer->getTokenPos() + sToken.length();
-//                if (!(endPos < mEdit->mCaretX
-//                        || startPos >= mEdit->mCaretX+mEdit->mInputPreeditString.length())) {
-//                    if (!preeditAttr) {
-//                        preeditAttr = attr;
-//                    } else {
-//                        attr = preeditAttr;
-//                    }
-//                }
-//            }
+            int tokenEndChar = tokenStartChar + token.length();
+            attr = highlightToken.attr;
             bool showGlyph=false;
-            if (attr && attr->tokenType() == TokenType::Space) {
-                int pos = mEdit->mSyntaxer->getTokenPos();
+            if (attr && highlightToken.tokenType == TokenType::Space) {
+                int pos = tokenStartChar;
                 if (pos==0) {
                     showGlyph = mEdit->mOptions.testFlag(EditorOption::ShowLeadingSpaces);
-                } else if (pos+sToken.length()==sLine.length()) {
+                } else if (pos+token.length()==lineTextWithPreedit.length()) {
                     showGlyph = mEdit->mOptions.testFlag(EditorOption::ShowTrailingSpaces);
                 } else {
                     showGlyph = mEdit->mOptions.testFlag(EditorOption::ShowInnerSpaces);
                 }
             }
             addHighlightToken(
-                        sLine,
-                        sToken,
+                        ctx,
+                        lineTextWithPreedit,
+                        highlightToken,
                         tokenLeft,
-                        vLine, attr,showGlyph,
+                        showGlyph,
                         glyphStartCharList,
                         tokenStartChar,
                         tokenEndChar,
-                        calculateGlyphPositions,
+                        recomputeGlyphPositions,
                         glyphStartPositionsList,
                         tokenWidth);
             tokenLeft+=tokenWidth;
-            //We don't need to calculate line width,
-            //So we just quit if already out of the right edge of the editor
-            if (lineWidthValid && (tokenLeft>mRight))
-                    break;
-            // Let the highlighter scan the next token.
-            mEdit->mSyntaxer->next();
+            if (!usePrepared)
+                mEdit->mSyntaxer->next();
         }
-        if (!lineWidthValid)
-            mEdit->mDocument->setLineWidth(vLine, tokenLeft, glyphStartPositionsList);
-        if (tokenLeft<mRight) {
+        // line-end decorations (fold string, line break glyph) belong to the
+        // line's LAST wrap segment only
+        if (isLastSegment && tokenLeft<ctx.tokenClipRight) {
             QString addOnStr;
 
             // Paint folding
-            foldRange = mEdit->foldStartAtLine(vLine);
+            foldRange = mEdit->foldStartAtLine(line);
+            if (usePrepared && ((foldRange && foldRange->collapsed)
+                                || mEdit->mOptions.testFlag(EditorOption::ShowLineBreaks))) {
+                mEdit->mSyntaxer->nextToEol();
+            }
             if ((foldRange) && foldRange->collapsed) {
-                addOnStr = mEdit->mSyntaxer->foldString(sLine);
-                attr = mEdit->mSyntaxer->symbolAttribute();
-                getBraceColorAttr(mEdit->mSyntaxer->getState()->braceLevel,attr);
+                addOnStr = mEdit->foldDisplayText(foldRange, lineTextWithPreedit);
+                attr = foldRange->kind == CodeBlockKind::Comment
+                        ? mEdit->mSyntaxer->commentAttribute()
+                        : mEdit->mSyntaxer->symbolAttribute();
             } else {
                 // Draw LineBreak glyph.
                 if (mEdit->mOptions.testFlag(EditorOption::ShowLineBreaks)) {
@@ -1179,21 +1432,28 @@ void QSynEditPainter::paintLines()
                 }
             }
             if (!addOnStr.isEmpty()) {
-                expandGlyphStartCharList(addOnStr, sLine.length(), glyphStartCharList);
+                expandGlyphStartCharList(addOnStr, lineTextWithPreedit.length(), glyphStartCharList);
                 int len=glyphStartCharList.length()-glyphStartPositionsList.length();
                 for (int i=0;i<len;i++) {
                     glyphStartPositionsList.append(tokenLeft);
                 }
-                int oldLen = sLine.length();
-                sLine += addOnStr;
+                int oldLen = lineTextWithPreedit.length();
+                lineTextWithPreedit += addOnStr;
+                PaintHighlightTokenList single{
+                    makeHighlightToken(ctx, oldLen, addOnStr, attr,
+                                       TokenType::Symbol)
+                };
+                if (mEdit->mPaintHighlightTokensPreparer)
+                    mEdit->mPaintHighlightTokensPreparer(line, single);
                 addHighlightToken(
-                            sLine,
-                            addOnStr,
+                            ctx,
+                            lineTextWithPreedit,
+                            single.first(),
                             tokenLeft,
-                            vLine, attr, false,
+                            false,
                             glyphStartCharList,
                             oldLen,
-                            sLine.length(),
+                            lineTextWithPreedit.length(),
                             true,
                             glyphStartPositionsList,
                             tokenWidth);
@@ -1202,55 +1462,63 @@ void QSynEditPainter::paintLines()
         }
         // Draw anything that's left in the TokenAccu record. Fill to the end
         // of the invalid area with the correct colors.
-        paintHighlightToken(sLine, glyphStartCharList, glyphStartPositionsList, true);
+        paintHighlightToken(ctx, lineTextWithPreedit, glyphStartCharList, glyphStartPositionsList, true);
+        // carry the scan to the line's next wrap segment: painting did not
+        // consume the accumulator, so a token straddling the boundary is
+        // painted again (clipped) from its start on the next segment
+        scanAccu = ctx.tokenAccu;
+        scanTokenLeft = tokenLeft;
+        scanHighlightIndex = highlightIndex;
 
         //Paint editingAreaBorders
         foreach (const PEditingArea& area, areaList) {
-            if (mIsCurrentLine && mEdit->mInputPreeditString.length()>0) {
-                if (area->beginX > mEdit->mCaretX) {
+            if (ctx.isCurrentLine && mEdit->mInputPreeditString.length()>0) {
+                if (area->beginX > mEdit->mCaretCh) {
                     area->beginX += mEdit->mInputPreeditString.length();
                 }
-                if (area->endX > mEdit->mCaretX) {
+                if (area->endX > mEdit->mCaretCh) {
                     area->endX += mEdit->mInputPreeditString.length();
                 }
             }
             int glyphIdx;
-            glyphIdx = searchForSegmentIdx(glyphStartCharList, sLine.length(), area->beginX);
+            glyphIdx = searchForSegmentIdx(glyphStartCharList, lineTextWithPreedit.length(), area->beginX);
             area->beginX = segmentIntervalStart(glyphStartPositionsList, tokenLeft, glyphIdx);
-            glyphIdx = searchForSegmentIdx(glyphStartCharList, sLine.length(), area->endX);
+            glyphIdx = searchForSegmentIdx(glyphStartCharList, lineTextWithPreedit.length(), area->endX);
             area->endX = segmentIntervalStart(glyphStartPositionsList, tokenLeft, glyphIdx);
         }
         //input method
-        if (mIsCurrentLine && mEdit->mInputPreeditString.length()>0) {
+        if (ctx.isCurrentLine && mEdit->mInputPreeditString.length()>0) {
             PEditingArea area = std::make_shared<EditingArea>();
             int glyphIdx;
-            glyphIdx = searchForSegmentIdx(glyphStartCharList, sLine.length(), mEdit->mCaretX);
+            glyphIdx = searchForSegmentIdx(glyphStartCharList, lineTextWithPreedit.length(), mEdit->mCaretCh);
             area->beginX = segmentIntervalStart(glyphStartPositionsList, tokenLeft, glyphIdx);
-            glyphIdx = searchForSegmentIdx(glyphStartCharList, sLine.length(), mEdit->mCaretX+mEdit->mInputPreeditString.length());
+            glyphIdx = searchForSegmentIdx(glyphStartCharList, lineTextWithPreedit.length(), mEdit->mCaretCh+mEdit->mInputPreeditString.length());
             area->endX = segmentIntervalStart(glyphStartPositionsList, tokenLeft, glyphIdx);
             area->type = EditingAreaType::eatUnderLine;
 //            if (preeditAttr) {
 //                area->color = preeditAttr->foreground();
 //            } else {
-                area->color = mForeground;
+                area->color = ctx.foreground;
 //            }
             areaList.append(area);
 
-            mEdit->mGlyphPostionCacheForInputMethod.str = sLine;
+            mEdit->mGlyphPostionCacheForInputMethod.str = lineTextWithPreedit;
             mEdit->mGlyphPostionCacheForInputMethod.glyphCharList = glyphStartCharList;
             mEdit->mGlyphPostionCacheForInputMethod.glyphPositionList = glyphStartPositionsList;
             mEdit->mGlyphPostionCacheForInputMethod.strWidth = tokenLeft;
         }
-        paintEditAreas(areaList);
+        paintEditAreas(ctx, areaList);
 
         // Now paint the right edge if necessary. We do it line by line to reduce
         // the flicker. Should not cost very much anyway, compared to the many
         // calls to ExtTextOut.
-        if (bDoRightEdge) {
+        if (doRightEdge) {
             mPainter->setPen(mEdit->mRightEdgeColor);
-            mPainter->drawLine(nRightEdge, mRcLine.top(),nRightEdge,mRcLine.bottom()+1);
+            mPainter->drawLine(rightEdge, ctx.rcRow.top(),rightEdge,ctx.rcRow.bottom()+1);
         }
-        mIsCurrentLine = false;
+        ctx.isCurrentLine = false;
+        if (row < mLastRow && !mEdit->advanceLineSegment(line, segment))
+            break;
     }
 }
 }

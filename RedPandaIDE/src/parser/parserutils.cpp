@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2022 Roy Qu (royqh1979@gmail.com)
+ * Copyright (C) 2020-2026 Roy Qu (royqh1979@gmail.com)
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -24,8 +24,8 @@
 #include "../systemconsts.h"
 #include <qt_utils/utils.h>
 
-QStringList CppDirectives;
-QStringList JavadocTags;
+QStringList cppDirectives;
+QStringList javadocTags;
 QMap<QString,KeywordType> CppKeywords;
 #ifdef ENABLE_SDCC
 QMap<QString,KeywordType> SDCCKeywords;
@@ -46,7 +46,7 @@ QSet<QString> AutoTypes;
 Q_GLOBAL_STATIC(QSet<QString>,CppHeaderExts)
 Q_GLOBAL_STATIC(QSet<QString>,CppSourceExts)
 
-void initParser()
+void initializeParserGlobals()
 {
     CppHeaderExts->insert("h");
     CppHeaderExts->insert("hpp");
@@ -159,6 +159,7 @@ void initParser()
     CppKeywords.insert("char16_t",KeywordType::None);
     CppKeywords.insert("char32_t",KeywordType::None);
     CppKeywords.insert("double",KeywordType::None);
+    CppKeywords.insert("_Complex",KeywordType::None);
     CppKeywords.insert("float",KeywordType::None);
     CppKeywords.insert("int",KeywordType::None);
     CppKeywords.insert("long",KeywordType::None);
@@ -206,6 +207,7 @@ void initParser()
     CppTypeKeywords.insert("char16_t");
     CppTypeKeywords.insert("char32_t");
     CppTypeKeywords.insert("double");
+    CppTypeKeywords.insert("_Complex");
     CppTypeKeywords.insert("float");
     CppTypeKeywords.insert("int");
     CppTypeKeywords.insert("long");
@@ -348,39 +350,39 @@ void initParser()
     AutoTypes.insert("const auto &");
 
     //C/CPP preprocessor directives
-    CppDirectives.append("#include");
-    CppDirectives.append("#if");
-    CppDirectives.append("#ifdef");
-    CppDirectives.append("#ifndef");
-    CppDirectives.append("#else");
-    CppDirectives.append("#elif");
-    CppDirectives.append("#endif");
-    CppDirectives.append("#define");
-    CppDirectives.append("#error");
-    CppDirectives.append("#pragma");
-    CppDirectives.append("#line");
-    CppDirectives.append("#undef");
+    cppDirectives.append("#include");
+    cppDirectives.append("#if");
+    cppDirectives.append("#ifdef");
+    cppDirectives.append("#ifndef");
+    cppDirectives.append("#else");
+    cppDirectives.append("#elif");
+    cppDirectives.append("#endif");
+    cppDirectives.append("#define");
+    cppDirectives.append("#error");
+    cppDirectives.append("#pragma");
+    cppDirectives.append("#line");
+    cppDirectives.append("#undef");
 
     // javadoc tags
-    JavadocTags.append("@author");
-    JavadocTags.append("@code");
-    JavadocTags.append("@docRoot");
-    JavadocTags.append("@deprecated");
-    JavadocTags.append("@exception");
-    JavadocTags.append("@inheritDoc");
-    JavadocTags.append("@link");
-    JavadocTags.append("@linkplain");
-    JavadocTags.append("@literal");
-    JavadocTags.append("@param");
-    JavadocTags.append("@return");
-    JavadocTags.append("@see");
-    JavadocTags.append("@serial");
-    JavadocTags.append("@serialData");
-    JavadocTags.append("@serialField");
-    JavadocTags.append("@since");
-    JavadocTags.append("@throws");
-    JavadocTags.append("@value");
-    JavadocTags.append("@version");
+    javadocTags.append("@author");
+    javadocTags.append("@code");
+    javadocTags.append("@docRoot");
+    javadocTags.append("@deprecated");
+    javadocTags.append("@exception");
+    javadocTags.append("@inheritDoc");
+    javadocTags.append("@link");
+    javadocTags.append("@linkplain");
+    javadocTags.append("@literal");
+    javadocTags.append("@param");
+    javadocTags.append("@return");
+    javadocTags.append("@see");
+    javadocTags.append("@serial");
+    javadocTags.append("@serialData");
+    javadocTags.append("@serialField");
+    javadocTags.append("@since");
+    javadocTags.append("@throws");
+    javadocTags.append("@value");
+    javadocTags.append("@version");
 
     MemberOperators.insert(".");
     MemberOperators.insert("::");
@@ -421,8 +423,93 @@ void initParser()
 
 }
 
+QStringList splitQualifiedName(const QString &name)
+{
+    QStringList result;
+    int partStart = 0;
+    int parenthesisDepth = 0;
+    int bracketDepth = 0;
+    int braceDepth = 0;
+    int templateDepth = 0;
+    QChar quote;
+    bool escaped = false;
+
+    auto isNameChar = [](QChar ch) {
+        return ch == '_' || ch.isLetterOrNumber();
+    };
+    auto finishPart = [&](int end) {
+        QString part = name.mid(partStart, end - partStart).trimmed();
+        if (!part.isEmpty())
+            result.append(part);
+    };
+
+    for (int i = 0; i < name.length(); ++i) {
+        const QChar ch = name[i];
+        if (!quote.isNull()) {
+            if (escaped)
+                escaped = false;
+            else if (ch == '\\')
+                escaped = true;
+            else if (ch == quote)
+                quote = QChar();
+            continue;
+        }
+        if (ch == '\'' || ch == '"') {
+            quote = ch;
+            continue;
+        }
+        if (ch == ':' && i + 1 < name.length() && name[i + 1] == ':'
+                && parenthesisDepth == 0 && bracketDepth == 0
+                && braceDepth == 0 && templateDepth == 0) {
+            finishPart(i);
+            ++i;
+            partStart = i + 1;
+            continue;
+        }
+        switch (ch.unicode()) {
+        case '(':
+            ++parenthesisDepth;
+            continue;
+        case ')':
+            parenthesisDepth = qMax(0, parenthesisDepth - 1);
+            continue;
+        case '[':
+            ++bracketDepth;
+            continue;
+        case ']':
+            bracketDepth = qMax(0, bracketDepth - 1);
+            continue;
+        case '{':
+            ++braceDepth;
+            continue;
+        case '}':
+            braceDepth = qMax(0, braceDepth - 1);
+            continue;
+        default:
+            break;
+        }
+        if (ch == '<') {
+            int previous = i - 1;
+            while (previous >= 0 && name[previous].isSpace())
+                --previous;
+            bool followsOperator = false;
+            if (previous >= 7) {
+                int start = previous - 7;
+                followsOperator = QStringView(name).mid(start, 8) == QLatin1String("operator")
+                        && (start == 0 || !isNameChar(name[start - 1]));
+            }
+            if (previous >= 0 && !followsOperator && name[previous] != '<')
+                ++templateDepth;
+        } else if (ch == '>' && templateDepth > 0) {
+            --templateDepth;
+        }
+    }
+    finishPart(name.length());
+    return result;
+}
+
 QString getHeaderFilename(const QString &relativeTo, const QString &line,
-                          const QStringList& includePaths, const QStringList& projectIncludePaths) {
+                          const QStringList& includePaths) {
     QString result = "";
 
     // Handle <>
@@ -431,11 +518,7 @@ QString getHeaderFilename(const QString &relativeTo, const QString &line,
         int closeTokenPos = line.indexOf('>',openTokenPos+1);
         if (closeTokenPos >=0) {
             QString fileName = line.mid(openTokenPos + 1, closeTokenPos - openTokenPos - 1);
-            //project settings is preferred
-            result = getSystemHeaderFilename(fileName, projectIncludePaths);
-            if (result.isEmpty()) {
-                result = getSystemHeaderFilename(fileName, includePaths);
-            }
+            result = getSystemHeaderFilename(fileName, includePaths);
         }
     } else {
         // Try ""
@@ -445,13 +528,8 @@ QString getHeaderFilename(const QString &relativeTo, const QString &line,
             if (closeTokenPos >= 0) {
                 QString fileName = line.mid(openTokenPos + 1, closeTokenPos - openTokenPos - 1);
                 result = getLocalHeaderFilename(relativeTo, fileName);
-                //project settings is preferred
-                if (result.isEmpty()) {
-                    result = getSystemHeaderFilename(fileName, projectIncludePaths);
-                }
-                if (result.isEmpty()) {
+                if (result.isEmpty())
                     result = getSystemHeaderFilename(fileName, includePaths);
-                }
             }
         }
     }
@@ -543,48 +621,6 @@ bool isCFile(const QString& filename)
     return CppSourceExts->contains(fileInfo.suffix().toLower());
 }
 
-PStatement CppScopes::findScopeAtLine(int line) const
-{
-    if (mScopes.isEmpty())
-        return PStatement();
-    int start = 0;
-    int end = mScopes.size()-1;
-    while (start<=end) {
-        int mid = (start+end)/2;
-        PCppScope midScope = mScopes[mid];
-        if (midScope->startLine == line) {
-            while (mid<end && (mScopes[mid+1]->startLine == line)) {
-                mid++;
-            }
-            return mScopes[mid]->statement;
-        } else if (midScope->startLine > line) {
-            end = mid-1;
-        } else {
-            start = mid+1;
-        }
-    }
-    if (end>=0)
-        return mScopes[end]->statement;
-    else
-        return PStatement();
-}
-
-void CppScopes::addScope(int line, PStatement scopeStatement)
-{
-    PCppScope scope = std::make_shared<CppScope>();
-    scope->startLine = line;
-    scope->statement = scopeStatement;
-    mScopes.append(scope);
-#ifdef QT_DEBUG
-    if (!mScopes.isEmpty() && mScopes.back()->startLine > line) {
-        qDebug()<<QString("Error: new scope %1 at %2 which is less that last scope %3")
-                  .arg(scopeStatement->fullName)
-                  .arg(line)
-                  .arg(mScopes.back()->startLine);
-    }
-#endif
-}
-
 MemberOperatorType getOperatorType(const QString &phrase, int index)
 {
     if (index>=phrase.length())
@@ -614,29 +650,29 @@ bool isScopeTypeKind(StatementKind kind)
 }
 
 EvalStatement::EvalStatement(
-        const QString &baseType,
-        EvalStatementKind kind,
-        const PStatement &baseStatement,
-        const PStatement& typeStatement,
-        const PStatement& effectiveTypeStatement,
-        int pointerLevel,
-        const QString& templateParams)
+        const QString &newBaseType,
+        EvalStatementKind newKind,
+        const PStatement &newBaseStatement,
+        const PStatement& newTypeStatement,
+        const PStatement& newEffectiveTypeStatement,
+        int newPointerLevel,
+        const QString& newTemplateParams)
+    : baseType{newBaseType},
+      templateParams{newTemplateParams},
+      kind{newKind},
+      pointerLevel{newPointerLevel},
+      baseStatement{newBaseStatement},
+      typeStatement{newTypeStatement},
+      effectiveTypeStatement{newEffectiveTypeStatement}
 {
-    this->baseType = baseType;
-    this->kind = kind;
-    this->baseStatement = baseStatement;
-    this->typeStatement = typeStatement;
-    this->effectiveTypeStatement = effectiveTypeStatement;
-    this->pointerLevel = pointerLevel;
-    this->templateParams = templateParams;
 }
 
-void EvalStatement::assignType(const PEvalStatement &typeStatement)
+void EvalStatement::assignType(const PEvalStatement &typeStmt)
 {
-    Q_ASSERT(typeStatement && typeStatement->kind==EvalStatementKind::Type);
-    baseType = typeStatement->baseType;
-    pointerLevel = typeStatement->pointerLevel;
-    effectiveTypeStatement = typeStatement->effectiveTypeStatement;
+    Q_ASSERT(typeStmt && typeStmt->kind==EvalStatementKind::Type);
+    baseType = typeStmt->baseType;
+    pointerLevel = typeStmt->pointerLevel;
+    effectiveTypeStatement = typeStmt->effectiveTypeStatement;
 }
 
 QStringList getOwnerExpressionAndMember(const QStringList expression, QString &memberOperator, QStringList &memberExpression)
@@ -699,11 +735,13 @@ StatementKind getKindOfStatement(const PStatement& statement)
 {
     if (!statement)
         return StatementKind::Unknown;
+    if (statement->kind == StatementKind::InlineAlias)
+        return StatementKind::Alias;
     if (statement->kind == StatementKind::Variable) {
-        if (!statement->parentScope.lock()) {
-            return StatementKind::GlobalVariable;
-        }  else if (statement->scope == StatementScope::Local) {
+        if (statement->scope == StatementScope::Local) {
             return StatementKind::LocalVariable;
+        } else if (statement->scope == StatementScope::Global) {
+            return StatementKind::GlobalVariable;
         } else {
             return StatementKind::Variable;
         }

@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2020-2022 Roy Qu (royqh1979@gmail.com)
+ * Copyright (C) 2020-2026 Roy Qu (royqh1979@gmail.com)
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,7 +17,7 @@
 #include "codecompletionpopup.h"
 #include "../utils.h"
 #include "../mainwindow.h"
-#include "../editor.h"
+#include "../editor/editor.h"
 #include "../editormanager.h"
 #include "../symbolusagemanager.h"
 #include "../colorscheme.h"
@@ -28,6 +28,18 @@
 #include <QDebug>
 #include <QApplication>
 #include <QPainter>
+
+namespace {
+int pointerDepth(const TypeInfo &type)
+{
+    int result = 0;
+    for (const TypeDerivation &derivation : type.derivations) {
+        if (derivation.kind == TypeDerivationKind::Pointer)
+            ++result;
+    }
+    return result;
+}
+}
 
 CodeCompletionPopup::CodeCompletionPopup(ColorManager *colorManager,IconsManager *iconsManager,QWidget *parent) :
     QWidget(parent),
@@ -95,39 +107,38 @@ void CodeCompletionPopup::prepareSearch(
 
     mMemberPhrase = memberExpression.join("");
     mMemberOperator = memberOperator;
+    mIncludedFiles = mParser->getIncludedFiles(filename);
+    mIncludedFiles.insert(filename);
     switch(type) {
     case CodeCompletionType::ComplexKeyword:
         getCompletionListForComplexKeyword(preWord);
+        break;
+    case CodeCompletionType::UsingDeclaration:
+        getCompletionListForUsing(filename, line);
         break;
     case CodeCompletionType::Labels:
         getCompletionListForLabels(filename,line);
         break;
     case CodeCompletionType::Types:
-        mIncludedFiles = mParser->getIncludedFiles(filename);
         getCompletionListForTypes(preWord,filename,line);
         break;
     case CodeCompletionType::FunctionWithoutDefinition:
-        mIncludedFiles = mParser->getIncludedFiles(filename);
         getCompletionForFunctionWithoutDefinition(preWord, ownerExpression,memberOperator,memberExpression, filename,line);
         break;
     case CodeCompletionType::Namespaces:
-        mIncludedFiles = mParser->getIncludedFiles(filename);
-        getCompletionListForNamespaces(preWord,filename,line);
+        getCompletionListForNamespaces(ownerExpression, memberOperator, filename, line);
         break;
     case CodeCompletionType::KeywordsOnly:
         mIncludedFiles.clear();
         getKeywordCompletionFor(customKeywords);
         break;
     case CodeCompletionType::Macros:
-        mIncludedFiles = mParser->getIncludedFiles(filename);
         getMacroCompletionList(filename, line);
         break;
     case CodeCompletionType::LiteralOperators:
-        mIncludedFiles = mParser->getIncludedFiles(filename);
         getCompletionListForLiteralOperators(filename,line);
         break;
     default:
-        mIncludedFiles = mParser->getIncludedFiles(filename);
         getCompletionFor(ownerExpression,memberOperator,memberExpression, filename,line, customKeywords);
     }
     setCursor(oldCursor);
@@ -213,72 +224,50 @@ void CodeCompletionPopup::addChildren(const PStatement& scopeStatement,
                                       int line,
                                       bool onlyTypes)
 {
-    if (scopeStatement && !isIncluded(scopeStatement->fileName)
-      && !isIncluded(scopeStatement->definitionFileName))
+    if (scopeStatement && !isStatementIncluded(scopeStatement))
         return;
-    const StatementMap& children = mParser->statementList().childrenStatements(scopeStatement);
-    if (children.isEmpty())
-        return;
-
-    if (onlyTypes) {
-        if (!scopeStatement) { //Global scope
-            for (const PStatement& childStatement: children) {
-                if (!isTypeKind(childStatement->kind))
-                    continue;
-                if (childStatement->fileName.isEmpty()) {
-                    // hard defines
-                    addStatement(childStatement,fileName,-1);
-                } else if (
-                           isIncluded(childStatement->fileName)
-                           || isIncluded(childStatement->definitionFileName)
-                           ) {
-                    //we must check if the statement is included by the file
-                    addStatement(childStatement,fileName,line);
-                }
-            }
-        } else {
-            for (const PStatement& childStatement: children) {
-                if (!isTypeKind(childStatement->kind))
-                    continue;
-                addStatement(childStatement,fileName,line);
+    auto addChild = [&](const PStatement &childStatement) {
+        if (onlyTypes && !isTypeKind(childStatement->kind))
+            return;
+        if (!scopeStatement) {
+            StatementOccurrence declaration = statementDeclarationForNavigation(childStatement, fileName);
+            if (declaration.fileName.isEmpty()) {
+                addStatement(childStatement, fileName, -1);
+            } else if (!isStatementIncluded(childStatement)) {
+                return;
             }
         }
+        addStatement(childStatement, fileName, line);
+    };
+    if (scopeStatement && scopeStatement->kind == StatementKind::Class) {
+        const StatementList children = mParser->resolveMembersOfClass(scopeStatement, mCurrentScope);
+        for (const PStatement &childStatement : children)
+            addChild(childStatement);
     } else {
-        if (!scopeStatement) { //Global scope
-            for (const PStatement& childStatement: children) {
-                if (childStatement->fileName.isEmpty()) {
-                    // hard defines
-                    addStatement(childStatement,fileName,-1);
-                } else if (
-                           isIncluded(childStatement->fileName)
-                           || isIncluded(childStatement->definitionFileName)
-                           ) {
-                    //we must check if the statement is included by the file
-                    addStatement(childStatement,fileName,line);
-                }
-            }
-        } else {
-            for (const PStatement& childStatement: children) {
-                addStatement(childStatement,fileName,line);
-            }
+        const StatementList children = mParser->membersOfStatement(scopeStatement);
+        for (PStatement childStatement : children) {
+            if (childStatement->kind == StatementKind::InlineAlias)
+                childStatement = mParser->findAliasedStatement(childStatement);
+            if (childStatement)
+                addChild(childStatement);
         }
-
     }
 }
 
 void CodeCompletionPopup::addFunctionWithoutDefinitionChildren(const PStatement& scopeStatement, const QString &fileName, int line)
 {
-    if (scopeStatement && !isIncluded(scopeStatement->fileName)
-      && !isIncluded(scopeStatement->definitionFileName))
+    if (scopeStatement && !isStatementIncluded(scopeStatement))
         return;
-    const StatementMap& children = mParser->statementList().childrenStatements(scopeStatement);
-    if (children.isEmpty())
-        return;
-
-    for (const PStatement& childStatement: children) {
-        if (childStatement->inSystemHeader())
+    StatementList children;
+    if (scopeStatement && scopeStatement->kind == StatementKind::Class)
+        children = mParser->resolveMembersOfClass(scopeStatement, mCurrentScope);
+    else
+        children = mParser->membersOfStatement(scopeStatement);
+    for (const PStatement &childStatement : children) {
+        if (statementInSystemHeader(childStatement))
             continue;
-        if (childStatement->fileName.isEmpty()) {
+        StatementOccurrence declaration = statementDeclarationForNavigation(childStatement, fileName);
+        if (declaration.fileName.isEmpty()) {
             // hard defines, do nothing
             continue;
         }
@@ -286,12 +275,12 @@ void CodeCompletionPopup::addFunctionWithoutDefinitionChildren(const PStatement&
         case StatementKind::Constructor:
         case StatementKind::Function:
         case StatementKind::Destructor:
-            if (!childStatement->hasDefinition())
+            if (!statementHasDefinition(childStatement))
                 addStatement(childStatement,fileName,line);
             break;
         case StatementKind::Class:
         case StatementKind::Namespace:
-            if (isIncluded(childStatement->fileName))
+            if (isStatementIncluded(childStatement))
                 addStatement(childStatement,fileName,line);
             break;
         default:
@@ -300,25 +289,25 @@ void CodeCompletionPopup::addFunctionWithoutDefinitionChildren(const PStatement&
     }
 }
 
-void CodeCompletionPopup::addStatement(const PStatement& statement, const QString &fileName, int line)
+void CodeCompletionPopup::addStatement(const PStatement& statement, const QString &fileName,
+                                       int line, bool allowLiteralOperators)
 {
-    if (mAddedStatements.contains(statement->command))
+    if (statement->command.isEmpty() || mAddedStatements.contains(statement->command))
         return;
     if (statement->kind == StatementKind::Constructor
             || statement->kind == StatementKind::Destructor
             || statement->kind == StatementKind::Label
             || statement->kind == StatementKind::Block
             || statement->kind == StatementKind::Lambda
-            || (
-                statement->properties.testFlag(StatementProperty::OperatorOverloading)
-                && statement->kind != StatementKind::LiteralOperator
-                )
+            || (statement->properties.testFlag(StatementProperty::OperatorOverloading)
+                && !allowLiteralOperators)
             || statement->properties.testFlag(StatementProperty::DummyStatement)
             )
         return;
+    StatementOccurrence declaration = statementDeclarationForNavigation(statement, fileName);
     if ((line!=-1)
-            && (line < statement->line)
-            && (fileName == statement->fileName))
+            && (line < declaration.range.start.line)
+            && (fileName == declaration.fileName))
         return;
     mAddedStatements.insert(statement->command);
     if (statement->kind == StatementKind::UserCodeSnippet || !statement->command.contains("<"))
@@ -379,17 +368,17 @@ static bool sortByScopeComparator(PStatement statement1,PStatement statement2){
         if (statement2->kind != StatementKind::Keyword) {
             //s1 keyword / s2 system defines, s1 < s2, should return true
             //s1 keyword / s2 not system defines, s2 < s1, should return false;
-            return  statement2->inSystemHeader();
+            return  statementInSystemHeader(statement2);
         } else
             return statement1->command < statement2->command;
     } else if (statement2->kind == StatementKind::Keyword) {
         //s1 system defines / s2 keyword, s2 < s1, should return false;
         //s1 not system defines / s2 keyword, s1 < s2, should return true;
-        return  (!statement1->inSystemHeader());
+        return  (!statementInSystemHeader(statement1));
     }
     // Show stuff from local headers first
-    if (statement1->inSystemHeader() != statement2->inSystemHeader())
-        return !(statement1->inSystemHeader());
+    if (statementInSystemHeader(statement1) != statementInSystemHeader(statement2))
+        return !(statementInSystemHeader(statement1));
         // Show local statements first
     if (statement1->scope != StatementScope::Global
                && statement2->scope == StatementScope::Global ) {
@@ -460,17 +449,17 @@ static bool sortByScopeWithUsageComparator(PStatement statement1,PStatement stat
         if (statement2->kind != StatementKind::Keyword) {
             //s1 keyword / s2 system defines, s1 < s2, should return true
             //s1 keyword / s2 not system defines, s2 < s1, should return false;
-            return  statement2->inSystemHeader();
+            return  statementInSystemHeader(statement2);
         } else
             return statement1->command < statement2->command;
     } else if (statement2->kind == StatementKind::Keyword) {
         //s1 system defines / s2 keyword, s2 < s1, should return false;
         //s1 not system defines / s2 keyword, s1 < s2, should return true;
-        return  (!statement1->inSystemHeader());
+        return  (!statementInSystemHeader(statement1));
     }
     // Show stuff from local headers first
-    if (statement1->inSystemHeader() != statement2->inSystemHeader())
-        return !(statement1->inSystemHeader());
+    if (statementInSystemHeader(statement1) != statementInSystemHeader(statement2))
+        return !(statementInSystemHeader(statement1));
         // Show local statements first
     if (statement1->scope != StatementScope::Global
                && statement2->scope == StatementScope::Global ) {
@@ -610,7 +599,10 @@ void CodeCompletionPopup::getKeywordCompletionFor(const QSet<QString> &customKey
 void CodeCompletionPopup::getMacroCompletionList(const QString &fileName, int line)
 {
     const StatementMap& statementMap = mParser->statementList().childrenStatements(nullptr);
-    foreach(const PStatement& statement, statementMap.values()) {
+    foreach(const std::weak_ptr<AbstractStatement>& weakStatement, statementMap.values()) {
+        PStatement statement = weakStatement.lock();
+        if (!statement)
+            continue;
         if (statement->kind==StatementKind::Preprocessor)
             addStatement(statement,fileName,line);
     }
@@ -637,7 +629,7 @@ void CodeCompletionPopup::getCompletionFor(
         //C++ preprocessor directives
         if (mMemberPhrase.startsWith('#')) {
             if (mShowKeywords) {
-                foreach (const QString& keyword, CppDirectives) {
+                foreach (const QString& keyword, cppDirectives) {
                     addKeyword(keyword);
                 }
             }
@@ -647,7 +639,7 @@ void CodeCompletionPopup::getCompletionFor(
         //docstring tags (javadoc style)
         if (mMemberPhrase.startsWith('@')) {
             if (mShowKeywords) {
-                foreach (const QString& keyword,JavadocTags) {
+                foreach (const QString& keyword,javadocTags) {
                     addKeyword(keyword);
                 }
             }
@@ -659,12 +651,9 @@ void CodeCompletionPopup::getCompletionFor(
             //add custom code templates
             foreach (const PCodeSnippet& codeIn,mCodeSnippets) {
                 if (!codeIn->code.isEmpty()) {
-                    PStatement statement = std::make_shared<Statement>();
-                    statement->command = codeIn->prefix;
-                    statement->value = codeIn->code;
-                    statement->kind = StatementKind::UserCodeSnippet;
-                    statement->fullName = codeIn->prefix;
-                    statement->usageCount = 0;
+                    PStatement statement = StatementFactory::createUserCodeSnippet(
+                                PStatement(), codeIn->prefix, codeIn->prefix);
+                    std::dynamic_pointer_cast<Statement>(statement)->value = codeIn->code;
                     mFullCompletionStatementList.append(statement);
                 }
             }
@@ -701,7 +690,7 @@ void CodeCompletionPopup::getCompletionFor(
                 //add members of current scope that not added before
                 if (scopeStatement->kind == StatementKind::Namespace) {
                     PStatementList namespaceStatementsList =
-                            mParser->findNamespace(scopeStatement->fullName);
+                            mParser->findNamespace(scopeStatement->fullName, true);
                     foreach (const PStatement& namespaceStatement,*namespaceStatementsList) {
                         addChildren(namespaceStatement, fileName, line, isLambdaReturnType);
                     }
@@ -712,9 +701,12 @@ void CodeCompletionPopup::getCompletionFor(
                 }
 
                 // add members of all usings (in current scope ) and not added before
-                foreach (const QString& namespaceName,scopeStatement->usingList) {
+                const QSet<QString> *usingList = scopeStatement->kind == StatementKind::Namespace
+                        ? &std::dynamic_pointer_cast<NamespaceStatement>(scopeStatement)->usingList
+                        : &std::dynamic_pointer_cast<Statement>(scopeStatement)->usingList;
+                foreach (const QString& namespaceName, *usingList) {
                     PStatementList namespaceStatementsList =
-                            mParser->findNamespace(namespaceName);
+                            mParser->findNamespace(namespaceName, true);
                     if (!namespaceStatementsList)
                         continue;
                     foreach (const PStatement& namespaceStatement,*namespaceStatementsList) {
@@ -722,19 +714,20 @@ void CodeCompletionPopup::getCompletionFor(
                     }
                 }
                 if (scopeStatement->kind == StatementKind::Lambda) {
-                    foreach (const QString& phrase, scopeStatement->lambdaCaptures) {
+                    StatementOccurrence declaration = statementDeclarationForNavigation(scopeStatement, fileName);
+                    foreach (const QString& phrase, std::dynamic_pointer_cast<Statement>(scopeStatement)->lambdaCaptures) {
                         if (phrase=="&" || phrase == "=" || phrase =="this")
                             continue;
                         PStatement statement = mParser->findStatementOf(
-                            scopeStatement->fileName,
-                                phrase,scopeStatement->line);
+                            declaration.fileName,
+                                phrase,declaration.range.start.line);
                         if (statement)
-                            addStatement(statement,scopeStatement->fileName, scopeStatement->line);
+                            addStatement(statement,declaration.fileName, declaration.range.start.line);
                     }
-                    if (scopeStatement->lambdaCaptures.contains("&")
-                            || scopeStatement->lambdaCaptures.contains("=")) {
+                    if (std::dynamic_pointer_cast<Statement>(scopeStatement)->lambdaCaptures.contains("&")
+                            || std::dynamic_pointer_cast<Statement>(scopeStatement)->lambdaCaptures.contains("=")) {
                         scopeStatement = scopeStatement->parentScope.lock();
-                    } else if (scopeStatement->lambdaCaptures.contains("this")) {
+                    } else if (std::dynamic_pointer_cast<Statement>(scopeStatement)->lambdaCaptures.contains("this")) {
                         do {
                             scopeStatement = scopeStatement->parentScope.lock();
                         } while (scopeStatement && scopeStatement->kind!=StatementKind::Class
@@ -779,18 +772,20 @@ void CodeCompletionPopup::getCompletionFor(
 
             PStatement scope = mCurrentScope;//the scope the expression in
             PStatement parentTypeStatement;
-            PEvalStatement ownerStatement = mParser->evalExpression(fileName,
+            if (memberOperator == "." || memberOperator == "->")
+                ownerExpression.append(memberOperator);
+            EvalResult ownerStatement = mParser->evalExpression(fileName,
                                         ownerExpression,
                                         scope);
 
-            if(!ownerStatement || !ownerStatement->effectiveTypeStatement) {
+            if(!ownerStatement.isValid() || !ownerStatement.type.declaration.lock()) {
                 return;
             }
             if (memberOperator == "::") {
-                if (ownerStatement->kind==EvalStatementKind::Namespace) {
+                if (ownerStatement.kind==EvalStatementKind::Namespace) {
                     //there might be many statements corresponding to one namespace;
                     PStatementList namespaceStatementsList =
-                            mParser->findNamespace(ownerStatement->baseType);
+                            mParser->findNamespace(ownerStatement.type.qualifiedName, true);
                     if (namespaceStatementsList) {
                         foreach (const PStatement& namespaceStatement, *namespaceStatementsList) {
                             addChildren(namespaceStatement, fileName, line);
@@ -808,72 +803,28 @@ void CodeCompletionPopup::getCompletionFor(
             if (
                     (memberOperator != "::")
                     && (
-                        ownerStatement->kind == EvalStatementKind::Variable)
+                        ownerStatement.kind == EvalStatementKind::Variable)
                     ) {
                 // Get type statement  of current (scope) statement
-                PStatement classTypeStatement = ownerStatement->effectiveTypeStatement;
+                PStatement classTypeStatement = ownerStatement.type.declaration.lock();
 
                 if (!classTypeStatement)
                     return;
-                // It's a iterator
-                if (ownerStatement
-                        && ownerStatement->typeStatement
-                        && STLIterators.contains(ownerStatement->typeStatement->command)
-                        && (memberOperator == "->"
-                            || memberOperator == "->*")
-                ) {
-                    PStatement parentScope = ownerStatement->typeStatement->parentScope.lock();
-                    if (!parentScope)   // stale statement tree (reparse while typing)
-                        return;
-                    if (STLContainers.contains(parentScope->fullName)) {
-                        QString typeName=mParser->findFirstTemplateParamOf(fileName,ownerStatement->templateParams, parentScope);
-//                        qDebug()<<"typeName"<<typeName<<lastResult->baseStatement->type<<lastResult->baseStatement->command;
-                        classTypeStatement=mParser->findTypeDefinitionOf(fileName, typeName,parentScope);
-                        if (!classTypeStatement)
-                            return;
-                    } else if (STLMaps.contains(parentScope->fullName)) {
-                        QString typeName="std::pair";
-                        classTypeStatement=mParser->findTypeDefinitionOf(fileName, typeName,parentScope);
-                        if (!classTypeStatement)
-                            return;
-                    }
-                } else if (STLPointers.contains(classTypeStatement->fullName)
-                   && (memberOperator == "->"
-                       || memberOperator == "->*")
-                        && ownerStatement->baseStatement) {
-                                   //is a smart pointer
-                    QString typeName= mParser->findFirstTemplateParamOf(
-                                fileName,
-                                ownerStatement->baseStatement->type,
-                                scope);
-                    classTypeStatement = mParser->findTypeDefinitionOf(
-                                fileName,
-                                typeName,
-                                scope);
-                    if (!classTypeStatement)
-                        return;
-                } else {
-                    //normal member access
-                    if (memberOperator=="." && ownerStatement->pointerLevel !=0)
-                        return;
-                    if (memberOperator=="->" && ownerStatement->pointerLevel!=1)
-                        return;
-                }
-                if (!isIncluded(classTypeStatement->fileName) &&
-                    !isIncluded(classTypeStatement->definitionFileName))
+                if (memberOperator == "." && pointerDepth(ownerStatement.type) != 0)
                     return;
-                if ((classTypeStatement == scopeTypeStatement) || (ownerStatement->effectiveTypeStatement->command == "this")) {
+                if (!isStatementIncluded(classTypeStatement))
+                    return;
+                if ((classTypeStatement == scopeTypeStatement) || (ownerStatement.type.declaration.lock()->command == "this")) {
                     //we can use all members
                     addChildren(classTypeStatement,fileName,-1);
-                } else { // we can only use public members
-                    const StatementMap& children = mParser->statementList().childrenStatements(classTypeStatement);
+                } else { // we can only use members accessible from the current scope
+                    const StatementList children = mParser->resolveMembersOfClass(
+                                classTypeStatement, mCurrentScope);
                     if (children.isEmpty())
                         return;
-                    foreach (const PStatement& childStatement, children) {
-                        if ((childStatement->accessibility==StatementAccessibility::Public)
-                                && !(
-                                    childStatement->kind == StatementKind::Constructor
-                                    || childStatement->kind == StatementKind::Destructor)
+                    for (const PStatement &childStatement : children) {
+                        if (childStatement->kind != StatementKind::Constructor
+                                && childStatement->kind != StatementKind::Destructor
                                 && !mAddedStatements.contains(childStatement->command)) {
                             addStatement(childStatement,fileName,-1);
                         }
@@ -881,30 +832,27 @@ void CodeCompletionPopup::getCompletionFor(
                 }
             //todo friend
             } else if ((memberOperator == "::")
-                       && (ownerStatement->kind == EvalStatementKind::Type)) {
+                       && (ownerStatement.kind == EvalStatementKind::Type)) {
                 //we can add all child enum definess
-                PStatement classTypeStatement = ownerStatement->effectiveTypeStatement;
+                PStatement classTypeStatement = ownerStatement.type.declaration.lock();
                 if (!classTypeStatement)
                     return;
-                if (!isIncluded(classTypeStatement->fileName) &&
-                    !isIncluded(classTypeStatement->definitionFileName))
+                if (!isStatementIncluded(classTypeStatement))
                     return;
                 if (classTypeStatement->kind == StatementKind::EnumType
                         || classTypeStatement->kind == StatementKind::EnumClassType) {
-                    const StatementMap& children =
-                            mParser->statementList().childrenStatements(classTypeStatement);
-                    foreach (const PStatement& child,children) {
-                        addStatement(child,fileName,line);
-                    }
+                    const StatementList children = mParser->membersOfStatement(classTypeStatement);
+                    for (const PStatement &childStatement : children)
+                        addStatement(childStatement,fileName,line);
                 } else {
                     //class
                     if (classTypeStatement == scopeTypeStatement) {
-                        //we can use all static members
-                        const StatementMap& children =
-                                mParser->statementList().childrenStatements(classTypeStatement);
-                        foreach (const PStatement& childStatement, children) {
+                        //we can use all accessible static members
+                        const StatementList children = mParser->resolveMembersOfClass(
+                                    classTypeStatement, mCurrentScope);
+                        for (const PStatement &childStatement : children) {
                             if (
-                              (childStatement->isStatic())
+                              (statementIsStatic(childStatement))
                                || (childStatement->kind == StatementKind::Typedef
                                 || childStatement->kind == StatementKind::Class
                                 || childStatement->kind == StatementKind::Enum
@@ -915,20 +863,19 @@ void CodeCompletionPopup::getCompletionFor(
                             }
                         }
                     } else {
-                        // we can only use public static members
-                        const StatementMap& children =
-                                mParser->statementList().childrenStatements(classTypeStatement);
-                        foreach (const PStatement& childStatement,children) {
+                        // we can only use accessible static members
+                        const StatementList children = mParser->resolveMembersOfClass(
+                                    classTypeStatement, mCurrentScope);
+                        for (const PStatement &childStatement : children) {
                             if (
-                              (childStatement->isStatic())
+                              (statementIsStatic(childStatement))
                                || (childStatement->kind == StatementKind::Typedef
                                 || childStatement->kind == StatementKind::Class
                                 || childStatement->kind == StatementKind::Enum
                                 || childStatement->kind == StatementKind::EnumClassType
                                 || childStatement->kind == StatementKind::EnumType
                                    )) {
-                                if (childStatement->accessibility == StatementAccessibility::Public)
-                                    addStatement(childStatement,fileName,-1);
+                                addStatement(childStatement,fileName,-1);
                             }
                         }
                     }
@@ -1000,25 +947,25 @@ void CodeCompletionPopup::getCompletionForFunctionWithoutDefinition(const QStrin
 
             PStatement scope = mCurrentScope;//the scope the expression in
             PStatement parentTypeStatement;
-            PEvalStatement ownerStatement = mParser->evalExpression(fileName,
+            EvalResult ownerStatement = mParser->evalExpression(fileName,
                                         ownerExpression,
                                         scope);
-            if(!ownerStatement  || !ownerStatement->effectiveTypeStatement) {
+            if(!ownerStatement.isValid() || !ownerStatement.type.declaration.lock()) {
                 return;
             }
-            if (ownerStatement->kind==EvalStatementKind::Namespace) {
+            if (ownerStatement.kind==EvalStatementKind::Namespace) {
                 //there might be many statements corresponding to one namespace;
                 PStatementList namespaceStatementsList =
-                        mParser->findNamespace(ownerStatement->baseType);
+                        mParser->findNamespace(ownerStatement.type.qualifiedName);
                 if (namespaceStatementsList) {
                     foreach (const PStatement& namespaceStatement, *namespaceStatementsList) {
                         addFunctionWithoutDefinitionChildren(namespaceStatement, fileName, line);
                     }
                 }
                 return;
-            } else if (ownerStatement->effectiveTypeStatement->kind == StatementKind::Class) {
+            } else if (ownerStatement.type.declaration.lock()->kind == StatementKind::Class) {
                 addKeyword("operator");
-                addFunctionWithoutDefinitionChildren(ownerStatement->effectiveTypeStatement, fileName, line);
+                addFunctionWithoutDefinitionChildren(ownerStatement.type.declaration.lock(), fileName, line);
             }
         }
     }
@@ -1041,7 +988,11 @@ void CodeCompletionPopup::getCompletionListForLabels(const QString &fileName, in
                 || scopeStatement->kind == StatementKind::Destructor
                 || scopeStatement->kind == StatementKind::Lambda)
                 ) {
-            foreach(const PStatement &child, scopeStatement->children) {
+            foreach(const std::weak_ptr<AbstractStatement> &weakChild,
+                    std::dynamic_pointer_cast<Statement>(scopeStatement)->children) {
+                PStatement child = weakChild.lock();
+                if (!child)
+                    continue;
                 if (child->kind == StatementKind::Label) {
                     mFullCompletionStatementList.append(child);
                 }
@@ -1074,7 +1025,14 @@ void CodeCompletionPopup::getCompletionListForComplexKeyword(const QString &preW
     }
 }
 
-void CodeCompletionPopup::getCompletionListForNamespaces(const QString &/*preWord*/,
+void CodeCompletionPopup::getCompletionListForUsing(const QString &fileName, int line)
+{
+    addKeyword("namespace");
+    getCompletionListForNamespaces({}, "", fileName, line);
+}
+
+void CodeCompletionPopup::getCompletionListForNamespaces(const QStringList &ownerExpression,
+                                                         const QString &memberOperator,
                                                          const QString& fileName,
                                                          int line)
 {
@@ -1087,17 +1045,43 @@ void CodeCompletionPopup::getCompletionListForNamespaces(const QString &/*preWor
         auto action = finally([this]{
             mParser->unFreeze();
         });
-        QList<QString> namespaceNames = mParser->namespaces();
-        foreach (const QString& name, namespaceNames) {
-            PStatementList namespaces = mParser->findNamespace(name);
-            foreach(const PStatement& statement, *namespaces) {
-                if (isIncluded(statement->fileName)
-                        || isIncluded(statement->definitionFileName)) {
-                    addStatement(statement,fileName,line);
+        auto addNamespaceChildren = [&](const PStatement &scopeStatement) {
+            const StatementList children = mParser->membersOfStatement(scopeStatement);
+            for (PStatement child : children) {
+                if (child->kind == StatementKind::InlineAlias)
+                    child = mParser->findAliasedStatement(child);
+                if (!child || (child->kind != StatementKind::Namespace
+                               && child->kind != StatementKind::NamespaceAlias)) {
                     continue;
                 }
+                if (isStatementIncluded(child))
+                    addStatement(child, fileName, line);
             }
+        };
 
+        if (memberOperator == "::") {
+            PStatement scopeStatement;
+            if (!ownerExpression.isEmpty()) {
+                QStringList expression = ownerExpression;
+                EvalResult owner = mParser->evalExpression(fileName, expression, mCurrentScope);
+                if (!owner.isValid() || owner.kind != EvalStatementKind::Namespace)
+                    return;
+                scopeStatement = owner.type.declaration.lock();
+                if (!scopeStatement || scopeStatement->kind != StatementKind::Namespace)
+                    return;
+            }
+            addNamespaceChildren(scopeStatement);
+            return;
+        }
+
+        PStatement scopeStatement = mCurrentScope;
+        for (;;) {
+            while (scopeStatement && scopeStatement->kind != StatementKind::Namespace)
+                scopeStatement = scopeStatement->parentScope.lock();
+            addNamespaceChildren(scopeStatement);
+            if (!scopeStatement)
+                break;
+            scopeStatement = scopeStatement->parentScope.lock();
         }
     }
 }
@@ -1127,8 +1111,7 @@ void CodeCompletionPopup::getCompletionListForTypes(const QString &preWord, cons
         });
         QList<PStatement> statements = mParser->listTypeStatements(fileName,line);
         foreach(const PStatement& statement, statements) {
-            if (isIncluded(statement->fileName)
-                    || isIncluded(statement->definitionFileName)) {
+            if (isStatementIncluded(statement)) {
                 addStatement(statement,fileName,line);
             }
         }
@@ -1148,9 +1131,8 @@ void CodeCompletionPopup::getCompletionListForLiteralOperators(const QString &fi
         });
         QList<PStatement> statements = mParser->listLiteralOperators(fileName,line);
         foreach(const PStatement& statement, statements) {
-            if (isIncluded(statement->fileName)
-                    || isIncluded(statement->definitionFileName)) {
-                addStatement(statement,fileName,line);
+            if (isStatementIncluded(statement)) {
+                addStatement(statement,fileName,line,true);
             }
         }
     }
@@ -1158,17 +1140,23 @@ void CodeCompletionPopup::getCompletionListForLiteralOperators(const QString &fi
 
 void CodeCompletionPopup::addKeyword(const QString &keyword)
 {
-    PStatement statement = std::make_shared<Statement>();
-    statement->command = keyword;
-    statement->kind = StatementKind::Keyword;
-    statement->fullName = keyword;
-    statement->usageCount = 0;
+    PStatement statement = StatementFactory::createKeyword(PStatement(), keyword, keyword);
     mFullCompletionStatementList.append(statement);
 }
 
 bool CodeCompletionPopup::isIncluded(const QString &fileName)
 {
     return mIncludedFiles.contains(fileName);
+}
+
+bool CodeCompletionPopup::isStatementIncluded(const PStatement &statement)
+{
+    for (const StatementOccurrence &declaration : statement->declarations) {
+        if (isIncluded(declaration.fileName))
+            return true;
+    }
+    StatementOccurrence definition = statementDefinitionForNavigation(statement);
+    return definition.range.start.isValid() && isIncluded(definition.fileName);
 }
 
 SymbolUsageManager *CodeCompletionPopup::symbolUsageManager() const

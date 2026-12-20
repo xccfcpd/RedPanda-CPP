@@ -519,8 +519,7 @@ void Debugger::setBreakPointCondition(int index, const QString &condition, bool 
 // editor. Returns false when the file can't be read as text.
 static bool readSourceFileContent(const QString& filename, QStringList& content)
 {
-    QFont font;
-    QSynedit::Document document(font);
+    QSynedit::Document document;
     QByteArray realEncoding;
     try {
         document.loadFromFile(filename, ENCODING_AUTO_DETECT, realEncoding);
@@ -939,8 +938,8 @@ void Debugger::save(const QString &filename, const QString& projectFolder)
     if (forProject) {
         //convert project file's absolute path to relative path
         foreach (const PBreakpoint& breakpoint, mBreakpointModel->breakpoints(forProject)) {
-            QString filename = extractRelativePath(projectFolder, breakpoint->filename);
-            QString key = QString("%1-%2").arg(filename).arg(breakpoint->line);
+            QString relativeFilename = extractRelativePath(projectFolder, breakpoint->filename);
+            QString key = QString("%1-%2").arg(relativeFilename).arg(breakpoint->line);
             breakpointCompareSet.insert(key);
         }
     } else {
@@ -1401,7 +1400,7 @@ void DebugTarget::run()
     });
 #endif
 
-    connect(&process, &QProcess::errorOccurred,
+    connect(&process, &QProcess::errorOccurred, &process,
                     [&](){
                         mErrorOccured= true;
                     });

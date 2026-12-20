@@ -38,14 +38,14 @@ namespace QSynedit {
 
 int minMax(int x, int mi, int ma);
 
-int getEOL(const QString& Line, int start);
+int getEOL(const QString& lineText, int start);
 
 QStringList splitStrings(const QString& text);
 
 int calSpanLines(const CharPos& startPos, const CharPos& endPos);
 
 using  TokenAttributeProc = std::function<bool(PSyntaxer syntaxer,
-    PTokenAttribute attri, const QString& uniqueAttriName,
+    PTokenAttribute attr, const QString& uniqueAttrName,
     QList<void *> params)>;
 
 FontStyles getFontStyles(const QFont& font);

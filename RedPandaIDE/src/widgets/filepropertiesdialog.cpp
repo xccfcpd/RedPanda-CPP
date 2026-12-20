@@ -19,7 +19,7 @@
 #include "ui_filepropertiesdialog.h"
 #include "../mainwindow.h"
 #include "../editormanager.h"
-#include "../editor.h"
+#include "../editor/editor.h"
 #include <qsynedit/constants.h>
 
 #include <QFileInfo>
@@ -61,7 +61,7 @@ void FilePropertiesDialog::calcFile(Editor *editor,
 //            j++;
         QString token;
         QSynedit::PTokenAttribute attr;
-        if (editor->getTokenAttriAtRowCol(QSynedit::CharPos{0,i},
+        if (editor->getTokenAttr(QSynedit::CharPos{0,i},
                                                 token,attr)) {
             // if it is preprocessor...
             if (attr->name() == SYNS_AttrPreprocessor) {

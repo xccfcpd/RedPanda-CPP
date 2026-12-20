@@ -161,25 +161,19 @@ QSet<QString> LuaSyntaxer::mKeywordsCache;
 LuaSyntaxer::LuaSyntaxer(): Syntaxer()
 {
     mUseXMakeLibs=false;
-    mCharAttribute = std::make_shared<TokenAttribute>(SYNS_AttrCharacter,
-                                                            TokenType::Character);
+    mCharAttribute = std::make_shared<TokenAttribute>(SYNS_AttrCharacter);
     addAttribute(mCharAttribute);
 
-    mFloatAttribute = std::make_shared<TokenAttribute>(SYNS_AttrFloat,
-                                                             TokenType::Number);
+    mFloatAttribute = std::make_shared<TokenAttribute>(SYNS_AttrFloat);
     addAttribute(mFloatAttribute);
-    mHexAttribute = std::make_shared<TokenAttribute>(SYNS_AttrHexadecimal,
-                                                           TokenType::Number);
+    mHexAttribute = std::make_shared<TokenAttribute>(SYNS_AttrHexadecimal);
     addAttribute(mHexAttribute);
-    mInvalidAttribute = std::make_shared<TokenAttribute>(SYNS_AttrIllegalChar,
-                                                               TokenType::Error);
+    mInvalidAttribute = std::make_shared<TokenAttribute>(SYNS_AttrIllegalChar);
     addAttribute(mInvalidAttribute);
-    mNumberAttribute = std::make_shared<TokenAttribute>(SYNS_AttrNumber,
-                                                              TokenType::Number);
+    mNumberAttribute = std::make_shared<TokenAttribute>(SYNS_AttrNumber);
     addAttribute(mNumberAttribute);
 
-    mStringEscapeSequenceAttribute = std::make_shared<TokenAttribute>(SYNS_AttrStringEscapeSequences,
-                                                                            TokenType::String);
+    mStringEscapeSequenceAttribute = std::make_shared<TokenAttribute>(SYNS_AttrStringEscapeSequences);
     addAttribute(mStringEscapeSequenceAttribute);
     LuaSyntaxer::resetState();
 
@@ -1006,7 +1000,11 @@ bool LuaSyntaxer::needsLineState() const
 
 PSyntaxer LuaSyntaxer::createInstance() const
 {
-    return std::make_shared<LuaSyntaxer>();
+    auto result = std::make_shared<LuaSyntaxer>();
+    copySettingsTo(result.get());
+    result->mUseXMakeLibs = mUseXMakeLibs;
+    result->mCustomTypeKeywords = mCustomTypeKeywords;
+    return result;
 }
 
 const QSet<QString> &LuaSyntaxer::customTypeKeywords() const
@@ -1082,6 +1080,32 @@ const PTokenAttribute &LuaSyntaxer::getTokenAttribute() const
     }
 }
 
+TokenType LuaSyntaxer::getTokenType() const
+{
+    switch (mTokenId) {
+    case TokenId::Comment:
+        return TokenType::Comment;
+    case TokenId::Identifier:
+        return TokenType::Identifier;
+    case TokenId::Key:
+        return TokenType::Keyword;
+    case TokenId::Number:
+    case TokenId::Float:
+    case TokenId::HexFloat:
+    case TokenId::Hex:
+        return TokenType::Number;
+    case TokenId::Space:
+        return TokenType::Space;
+    case TokenId::String:
+    case TokenId::StringEscapeSeq:
+        return TokenType::String;
+    case TokenId::Symbol:
+        return TokenType::Symbol;
+    default:
+        return TokenType::Error;
+    }
+}
+
 int LuaSyntaxer::getTokenPos()
 {
     return mTokenPos;
@@ -1145,7 +1169,6 @@ void LuaSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSeq
     mRun = 0;
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
-    mRange.blockEndedLastLine = 0;
     mRange.lastUnindent=IndentInfo{IndentType::None,0, ""};
     mRange.hasTrailingSpaces = false;
     next();
@@ -1168,7 +1191,6 @@ void LuaSyntaxer::setState(const PSyntaxState& syntaxState)
     // current line's left / right parenthesis count should be reset before parsing each line
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
-    mRange.blockEndedLastLine = 0;
     mRange.lastUnindent=IndentInfo{IndentType::None,0, ""};
     mRange.hasTrailingSpaces = false;
 }
@@ -1182,7 +1204,6 @@ void LuaSyntaxer::resetState()
     mRange.blockLevel = 0;
     mRange.blockStarted = 0;
     mRange.blockEnded = 0;
-    mRange.blockEndedLastLine = 0;
     mRange.indents.clear();
     mRange.lastUnindent=IndentInfo{IndentType::None,0, ""};
     mRange.hasTrailingSpaces = false;

@@ -45,12 +45,21 @@ struct IndentInfo {
     bool operator!=(const IndentInfo &i2) const { return !((*this)==i2); }
 };
 
+struct BlockDelimiterEvent {
+    int ch;
+    bool started;
+    CodeBlockKind kind = CodeBlockKind::Code;
+    bool operator==(const BlockDelimiterEvent &other) const {
+        return ch == other.ch && started == other.started && kind == other.kind;
+    }
+};
+
 struct SyntaxState {
     int state;  // current syntax parsing state
     int blockLevel; // needed by block folding
     int blockStarted;  // needed by block folding
     int blockEnded;    // needed by block folding;
-    int blockEndedLastLine; //needed by block folding;
+    QVector<BlockDelimiterEvent> blockEvents;
     int braceLevel; // current braces embedding level (needed by rainbow color)
     int bracketLevel; // current brackets embedding level (needed by rainbow color)
     int parenthesisLevel; // current parenthesis embedding level (needed by rainbow color)
@@ -85,7 +94,7 @@ enum class TokenType {
 
 class TokenAttribute {
 public:
-    explicit TokenAttribute(const QString& name, TokenType mTokenType);
+    explicit TokenAttribute(const QString& name);
     TokenAttribute(const TokenAttribute&)=delete;
     TokenAttribute& operator=(const TokenAttribute&)=delete;
 
@@ -98,20 +107,26 @@ public:
         }
     }
 
+    // copy the color/style values from another attribute of the same name
+    // (used when cloning a syntaxer: the clone's own attribute objects
+    // receive the source's values, so nothing is shared across threads)
+    void copyFrom(const TokenAttribute &other) {
+        mForeground = other.mForeground;
+        mBackground = other.mBackground;
+        mStyles = other.mStyles;
+    }
+
     const QColor &foreground() const { return mForeground; }
     void setForeground(const QColor &color) { mForeground = color; }
 
     const QColor &background() const { return mBackground; }
     void setBackground(const QColor &background) { mBackground = background; }
 
-    TokenType tokenType() const { return mTokenType; }
-
 private:
     QColor mForeground;
     QColor mBackground;
     QString mName;
     FontStyles mStyles;
-    TokenType mTokenType;
 };
 
 using PTokenAttribute = std::shared_ptr<TokenAttribute> ;
@@ -148,6 +163,7 @@ public:
     virtual PSyntaxState getState() const = 0;
     virtual QString getToken() const=0;
     virtual const PTokenAttribute &getTokenAttribute() const=0;
+    virtual TokenType getTokenType() const { return TokenType::Default; }
     virtual int getTokenPos() = 0;
     virtual bool isKeyword(const QString& word);
     virtual void next() = 0;
@@ -175,6 +191,9 @@ public:
     virtual bool supportFolding() const = 0;
     virtual bool needsLineState() const = 0;
 
+    // a fresh instance of the same language with ALL configuration copied
+    // (attribute color/style values, word-break chars, subclass options);
+    // transient parse state is not copied
     virtual std::shared_ptr<Syntaxer> createInstance() const = 0;
 
 
@@ -189,6 +208,9 @@ protected:
     void addAttribute(PTokenAttribute attribute) { mAttributes[attribute->name()]=attribute; }
     void clearAttributes() { mAttributes.clear(); }
     virtual int attributesCount() const { return mAttributes.size(); }
+    // copy attribute values + word-break chars into the target's own
+    // attribute objects (nothing is shared); for subclasses' createInstance
+    void copySettingsTo(Syntaxer *target) const;
 
 private:
     QMap<QString,PTokenAttribute> mAttributes;

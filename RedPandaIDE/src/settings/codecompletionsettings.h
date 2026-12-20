@@ -53,9 +53,6 @@ public:
     bool showCodeIns() const;
     void setShowCodeIns(bool newShowCodeIns);
 
-    bool clearWhenEditorHidden();
-    void setClearWhenEditorHidden(bool newClearWhenEditorHidden);
-
     int minCharRequired() const;
     void setMinCharRequired(int newMinCharRequired);
 
@@ -67,9 +64,6 @@ public:
 
     bool shareParser() const;
     void setShareParser(bool newShareParser);
-
-    bool includedHeaderFileOnlyParseOnce() const;
-    void setIncludedHeaderFileOnlyParseOnce(bool newIncludedHeaderFileOnlyParseOnce);
 
 private:
     int mWidthInColumns;
@@ -85,9 +79,7 @@ private:
     int mMinCharRequired;
     bool mHideSymbolsStartsWithTwoUnderLine;
     bool mHideSymbolsStartsWithUnderLine;
-    bool mClearWhenEditorHidden;
     bool mShareParser;
-    bool mIncludedHeaderFileOnlyParseOnce;
     // _Base interface
 protected:
     void doSave() override;

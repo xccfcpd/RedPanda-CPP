@@ -5,9 +5,11 @@
 set(QSYNEDIT_QT_PLAIN_CPP
     qsynedit/codefolding
     qsynedit/constants
+    qsynedit/glyphcalculator
     qsynedit/keystrokes
     qsynedit/miscprocs
     qsynedit/painter
+    qsynedit/rowindex
     qsynedit/types
     # exporter
     qsynedit/exporter/exporter
@@ -26,12 +28,15 @@ set(QSYNEDIT_QT_PLAIN_CPP
     qsynedit/syntaxer/makefile
     qsynedit/syntaxer/nasm
     qsynedit/syntaxer/syntaxer
-    qsynedit/syntaxer/textfile)
+    qsynedit/syntaxer/textfile
+    # searcher
+    qsynedit/searcher/documentsearchsession)
 
 set(QSYNEDIT_MOC_CLASSES
     qsynedit/document
     qsynedit/gutter
     qsynedit/qsynedit
+    qsynedit/wraplayoutjob
     # searcher
     qsynedit/searcher/baseseacher
     qsynedit/searcher/basicsearcher
@@ -107,12 +112,18 @@ target_qt_plain_cpp(test-qsynedit
 target_moc_classes(test-qsynedit
     ${QSYNEDIT_MOC_CLASSES}
     test/test_charpos
+    test/test_asmsyntaxer
     test/test_cppsyntaxer
+    test/test_textsyntaxer
     test/test_document
+    test/test_exporters
     test/test_qsynedit_base
     test/test_qsynedit_cpp
     test/test_qsynedit_cpp_search_replace
+    test/test_qsynedit_display
     test/test_qsynedit_emoji
+    test/test_qsynedit_infra
+    test/test_rowindex
     test/test_utils)
 
 target_include_directories(test-qsynedit PRIVATE
@@ -141,6 +152,9 @@ add_custom_target(
     COMMAND ${CMAKE_COMMAND} -E copy_directory
     ${CMAKE_CURRENT_SOURCE_DIR}/test/resources
     ${CMAKE_CURRENT_BINARY_DIR}/resources
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+    ${CMAKE_CURRENT_SOURCE_DIR}/test/fonts
+    ${CMAKE_CURRENT_BINARY_DIR}/fonts
     COMMENT "Copying test-qsynedit resources"
 )
 
@@ -152,6 +166,11 @@ target_compile_definitions(test-qsynedit PRIVATE
     ARCH_X86_64=1
     ARCH_X86=1)
 
+option(QSYNEDIT_BUILD_PROFILE_TESTS "Compile QSynEdit profiling tests" OFF)
+if (QSYNEDIT_BUILD_PROFILE_TESTS)
+    target_compile_definitions(test-qsynedit PRIVATE QSYNEDIT_PROFILE_TESTS)
+    target_moc_classes(test-qsynedit test/test_document_profile)
+endif()
 
 if (CMAKE_HOST_LINUX AND CMAKE_COMPILER_IS_GNUCXX)
     target_compile_options(test-qsynedit PRIVATE "-fsanitize=undefined" "-fno-omit-frame-pointer")
@@ -162,4 +181,16 @@ add_test(
     NAME test-qsynedit
     COMMAND test-qsynedit)
 
+set_tests_properties(test-qsynedit PROPERTIES
+    ENVIRONMENT "${test_environment}")
+
 add_dependencies(all-test-targets test-qsynedit)
+
+################
+# Demo programs #
+################
+
+option(QSYNEDIT_BUILD_MULTIVIEW_DEMO "Build the qsynedit multiview demo program" OFF)
+if (QSYNEDIT_BUILD_MULTIVIEW_DEMO)
+    add_subdirectory(demos/multiview)
+endif()

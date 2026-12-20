@@ -16,8 +16,6 @@
  */
 #include "regexsearcher.h"
 
-#include <QRegularExpression>
-
 namespace QSynedit {
 
 RegexSearcher::RegexSearcher(QObject* parent):Searcher(parent)
@@ -25,38 +23,17 @@ RegexSearcher::RegexSearcher(QObject* parent):Searcher(parent)
 
 }
 
-int RegexSearcher::length(int aIndex)
+QVector<TextMatch> RegexSearcher::findAll(const QString &text)
 {
-    if (aIndex<0 || aIndex >= mResults.length())
-        return -1;
-    return mLengths[aIndex];
-}
-
-int RegexSearcher::result(int aIndex)
-{
-    if (aIndex<0 || aIndex >= mResults.length())
-        return -1;
-    return mResults[aIndex];
-}
-
-int RegexSearcher::resultCount()
-{
-    return mResults.size();
-}
-
-int RegexSearcher::findAll(const QString &text)
-{
+    QVector<TextMatch> results;
     if (pattern().isEmpty())
-        return 0;
-    mResults.clear();
-    mLengths.clear();
+        return results;
     QRegularExpressionMatchIterator it = mRegex.globalMatch(text);
     while (it.hasNext()) {
         QRegularExpressionMatch match = it.next();
-        mLengths.append(match.capturedLength());
-        mResults.append(match.capturedStart());
+        results.append({match.capturedStart(), match.capturedLength()});
     }
-    return mResults.size();
+    return results;
 }
 
 QString RegexSearcher::replace(const QString &aOccurrence, const QString &aReplacement)

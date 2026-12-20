@@ -20,6 +20,7 @@
 #include <vector>
 #include <memory>
 #include <QVector>
+#include "types.h"
 
 namespace QSynedit {
 struct CodeFoldingOptions {
@@ -27,8 +28,6 @@ struct CodeFoldingOptions {
       bool fillIndents;
       bool rainbowIndentGuides;
       bool rainbowIndents;
-      bool showCollapsedLine;
-      QColor collapsedLineColor;
       QColor folderBarLinesColor;
       QColor indentGuidesColor;
       //CodeFoldingDefines foldRegions;
@@ -41,13 +40,23 @@ typedef std::shared_ptr<CodeBlock> PCodeBlock;
 // A single fold
 class CodeBlock {
 public:
-    explicit CodeBlock(PCodeBlock parent, int fromLine, int toLine);
+    explicit CodeBlock(PCodeBlock parentBlock, int from, int to, CodeBlockKind kind);
     CodeBlock(const CodeBlock&)=delete;
     CodeBlock& operator=(const CodeBlock&)=delete;
     int fromLine; // Beginning line
-    int toLine; // End line
+    int toLine; // End line (count-1 while unfinished)
+    int fromCh = -1;
+    int toCh = -1;
+    CodeBlockKind kind;
+    int endDelimiterLength() const {
+        if (kind == CodeBlockKind::Comment)
+            return 2;
+        return kind == CodeBlockKind::Preprocessor ? 0 : 1;
+    }
+    bool hadEndLineSuffix = false;
     QVector<PCodeBlock> subBlocks; // Sub fold ranges
     bool collapsed; // Is collapsed?
+    bool unfinished = false; // Opened but not closed yet (kept open to EOF)
     std::weak_ptr<CodeBlock> parent;
     int linesCollapsed() const { return collapsed?(toLine - fromLine):0; }
     bool parentCollapsed() const;

@@ -15,11 +15,12 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "editormanager.h"
-#include "editor.h"
+#include "editor/editor.h"
 #include <QMessageBox>
 #include <QVariant>
 #include "mainwindow.h"
 #include <QFileInfo>
+#include <QDir>
 #include "settings.h"
 #include "project.h"
 #include "systemconsts.h"
@@ -42,14 +43,19 @@ EditorManager::EditorManager(QTabWidget* leftPageWidget,
     mRightPageWidget(rightPageWidget),
     mSplitter(splitter),
     mPanel(panel),
-    mUpdateCount(0)
+    mUpdateCount(0),
+    mAutoSaveSettings(nullptr),
+    mAutoSaveAllowed([] { return true; }),
+    mAutoSaveHasProject([] { return false; }),
+    mAutoSaveNow([] { return QDateTime::currentDateTime(); })
 {
-
+    connect(&mAutoSaveTimer, &QTimer::timeout,
+            this, &EditorManager::onAutoSaveTimeout);
 }
 
 Editor* EditorManager::newEditor(const QString& filename, const QByteArray& encoding,
                               FileType fileType, const QString& contextFile,
-                              bool inProject, bool newFile,
+                              bool newFile,
                               QTabWidget* page) {
     QTabWidget * parentPageControl = nullptr;
     if (page == nullptr)
@@ -70,7 +76,8 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
     e->setGetOpennedFunc(std::bind(&EditorManager::getOpenedEditor,this,std::placeholders::_1));
     e->setGetFileStreamCallBack(std::bind(
                                     &EditorManager::getContentFromOpenedEditor,this,
-                                    std::placeholders::_1, std::placeholders::_2));
+                                    std::placeholders::_1, std::placeholders::_2,
+                                    std::placeholders::_3));
     e->setCanShowEvalTipFunc(std::bind(&EditorManager::debuggerReadyForEvalTip,this));
     e->setRequestEvalTipFunc(std::bind(&EditorManager::requestEvalTip,this,
                                        std::placeholders::_1, std::placeholders::_2));
@@ -82,6 +89,8 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
                                      pMainWindow));
     e->setGetCppParserFunc(std::bind(&EditorManager::createParserForEditor,
                                      this, std::placeholders::_1));
+    e->setInProjectQueryFunc(std::bind(&EditorManager::isProjectFile,
+                                       this, std::placeholders::_1));
 #ifdef ENABLE_SDCC
     e->setGetCompilerTypeForEditorFunc(std::bind(
                                            &EditorManager::getCompilerTypeForEditor,
@@ -144,15 +153,14 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
     e->applySettings();
     e->setEditorEncoding(encoding);
     e->setFilename(filename);
-    e->setInProject(inProject, false);
     e->setFileType(fileType, false);
     e->setContextFile(contextFile, false);
+    e->setCppParser();
     if (!newFile) {
         e->loadFile(filename, false);
         e->checkSyntaxInBack();
         e->reparseTodo();
     }
-    e->setCppParser();
     //e->reparse();
 
     if (!newFile) {
@@ -183,6 +191,7 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
     }
     e->setAutoBackupEnabled(true);
     parentPageControl->addTab(e, e->caption());
+    updateEditorTabCaption(e);
     updateLayout();
     e->setFunctionTooltip(pMainWindow->functionTip());
     e->setCompletionPopup(pMainWindow->completionPopup());
@@ -196,14 +205,12 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
     connect(e, &Editor::fileSaved, this, &EditorManager::onFileSaved);
     connect(e, &Editor::fileSaveAsed, this, &EditorManager::onFileSaveAsed);
     connect(e, &Editor::fileRenamed, this, &EditorManager::onFileRenamed);
-    connect(e, &Editor::linesDeleted, this, &EditorManager::onEditorLinesRemoved);
-    connect(e, &Editor::linesInserted, this, &EditorManager::onEditorLinesInserted);
-    connect(e, &Editor::lineMoved, this, &EditorManager::onEditorLineMoved);
-    connect(e, &Editor::linesMerged, this, &EditorManager::onEditorLinesMerged);
-    connect(e, &Editor::linesSplit, this, &EditorManager::onEditorLinesSplit);
+    connectStructuralSignals(e);
     connect(e, &Editor::statusChanged, this, &EditorManager::onEditorStatusChanged);
     connect(e, &Editor::fontSizeChangedByWheel, this, &EditorManager::onEditorFontSizeChangedByWheel);
     connect(e, &Editor::fileEncodingChanged, this, &EditorManager::onEditorFileEncodingChanged);
+    connect(e, &Editor::editorEncodingChanged, this, &EditorManager::onEditorEncodingChanged);
+    connect(e, &Editor::fileTypeChanged, this, &EditorManager::onEditorFileTypeChanged);
 
     connect(e, &Editor::syntaxCheckRequested, pMainWindow, &MainWindow::checkSyntaxInBack);
     connect(e, &Editor::parseTodoRequested, pMainWindow->todoParser().get(), &TodoParser::parseFile);
@@ -213,7 +220,7 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
     connect(e, &Editor::closeOccured, pMainWindow, &MainWindow::removeInfosForEditor);
     connect(e, &Editor::hideOccured, pMainWindow, &MainWindow::removeInfosForEditor);
     connect(e, &QWidget::customContextMenuRequested, pMainWindow, &MainWindow::onEditorContextMenu);
-    connect(e, &Editor::openFileRequested, pMainWindow, &MainWindow::onOpenFileRequested);
+    connect(e, &Editor::openFileRequested, pMainWindow, &MainWindow::openFileWithContext);
     connect(e, &Editor::symbolChoosed, pMainWindow->symbolUsageManager(), &SymbolUsageManager::updateUsage);
 
     if (!pMainWindow->openingFiles()
@@ -294,11 +301,97 @@ void EditorManager::doRemoveEditor(Editor *e)
         int index = parentPage->indexOf(e);
         parentPage->removeTab(index);
     }
-    pMainWindow->fileSystemWatcher()->removePath(e->filename());
+    // hand the structural-change wiring over to the surviving peer view
+    Editor *peer = peerOf(e);
+    auto doc = e->document();
+    if (mStructuralWired.value(doc.get()) == e) {
+        mStructuralWired.remove(doc.get());
+        if (peer) {
+            connectStructuralSignals(peer);
+            mStructuralWired[doc.get()] = peer;
+        }
+    }
+    // keep the watch while another view of the same file is still open
+    if (!getOpenedEditor(e->filename()))
+        pMainWindow->fileSystemWatcher()->removePath(e->filename());
     pMainWindow->caretList().removeEditor(e);
     pMainWindow->updateCaretActions();
     e->setParent(nullptr);
     delete e;
+}
+
+void EditorManager::connectStructuralSignals(Editor *e)
+{
+    connect(e, &Editor::linesDeleted, this, &EditorManager::onEditorLinesRemoved, Qt::UniqueConnection);
+    connect(e, &Editor::linesInserted, this, &EditorManager::onEditorLinesInserted, Qt::UniqueConnection);
+    connect(e, &Editor::lineMoved, this, &EditorManager::onEditorLineMoved, Qt::UniqueConnection);
+    connect(e, &Editor::linesMerged, this, &EditorManager::onEditorLinesMerged, Qt::UniqueConnection);
+    connect(e, &Editor::linesSplit, this, &EditorManager::onEditorLinesSplit, Qt::UniqueConnection);
+}
+
+void EditorManager::disconnectStructuralSignals(Editor *e)
+{
+    disconnect(e, &Editor::linesDeleted, this, &EditorManager::onEditorLinesRemoved);
+    disconnect(e, &Editor::linesInserted, this, &EditorManager::onEditorLinesInserted);
+    disconnect(e, &Editor::lineMoved, this, &EditorManager::onEditorLineMoved);
+    disconnect(e, &Editor::linesMerged, this, &EditorManager::onEditorLinesMerged);
+    disconnect(e, &Editor::linesSplit, this, &EditorManager::onEditorLinesSplit);
+}
+
+Editor* EditorManager::peerOf(const Editor *editor) const
+{
+    if (!editor)
+        return nullptr;
+    QTabWidget *sourcePage = findPageControlForEditor(const_cast<Editor*>(editor));
+    QTabWidget *pages[2] = {mLeftPageWidget, mRightPageWidget};
+    for (QTabWidget *page : pages) {
+        if (page == sourcePage)
+            continue;
+        for (int i=0;i<page->count();i++) {
+            Editor *e = static_cast<Editor*>(page->widget(i));
+            if (e != editor && e->document() == editor->document())
+                return e;
+        }
+    }
+    return nullptr;
+}
+
+bool EditorManager::isProjectFile(const Editor *e) const
+{
+    if (!e || !findPageControlForEditor(const_cast<Editor*>(e)))
+        return false;
+    auto project = pMainWindow->project();
+    return project && project->inProject(e->filename());
+}
+
+Editor* EditorManager::splitEditor(Editor *editor)
+{
+    if (!editor || peerOf(editor))
+        return nullptr;
+    QMutexLocker locker(&mMutex);
+    QTabWidget *sourcePage = findPageControlForEditor(editor);
+    QTabWidget *targetPage = (sourcePage == mLeftPageWidget)
+            ? mRightPageWidget : mLeftPageWidget;
+    Editor *e = newEditor(editor->filename(), editor->editorEncoding(),
+                          editor->fileType(), editor->contextFile(),
+                          true, targetPage);
+    e->setIsNew(editor->isNew());
+    e->setWordWrap(editor->wordWrap());
+    // attach to the shared document instead of loading the file again:
+    // unsaved modifications, undo/redo history and syntax states carry over
+    e->setDocument(editor->document());
+    e->setCppParser(editor->parser());
+    e->setAutoBackupEnabled(false);
+    e->applyColorScheme(pSettings->editor().colorScheme());
+    e->resetBookmarks(pMainWindow->bookmarkModel());
+    e->resetBreakpoints(pMainWindow->debugger()->breakpointModel().get());
+    // structural-change handling must run only once per shared document:
+    // the existing view keeps the wiring
+    mStructuralWired[editor->document().get()] = editor;
+    disconnectStructuralSignals(e);
+    updateLayout();
+    activeEditor(e, true);
+    return e;
 }
 
 #ifdef ENABLE_SDCC
@@ -329,7 +422,10 @@ void EditorManager::updateEditorTabCaption(Editor* e)
     if (index==-1)
         return;
     parentWidget->setTabText(index,e->caption());
-    parentWidget->setTabToolTip(index, e->filename());
+    QStringList toolTip{e->filename()};
+    if (!e->contextFile().isEmpty() && e->contextFile() != e->filename())
+        toolTip.append(tr("Context: %1").arg(e->contextFile()));
+    parentWidget->setTabToolTip(index, toolTip.join('\n'));
 }
 
 void EditorManager::onBreakpointAdded(const Editor *e, int line, const QString& fingerprint)
@@ -589,23 +685,20 @@ void EditorManager::clearBreakpointHistory(const Editor* e)
     mBreakpointRedo.remove(e);
 }
 
+void EditorManager::reparseEditor(Editor *editor)
+{
+    if (!editor || mUpdateCount > 0)
+        return;
+    if (pMainWindow && (pMainWindow->isClosingAll() || pMainWindow->isQuitting()
+                        || pMainWindow->openingFiles() || pMainWindow->openingProject()))
+        return;
+    editor->reparse();
+}
+
 void EditorManager::onEditorShown(Editor *e)
 {
     Q_ASSERT(e!=nullptr);
-    if (e->parser() && !pMainWindow->isClosingAll()
-            && !pMainWindow->isQuitting()) {
-        if (!pMainWindow->openingFiles() && !pMainWindow->openingProject()) {
-            if (pSettings->codeCompletion().clearWhenEditorHidden()
-                && pSettings->codeCompletion().shareParser()
-                && !e->inProject()) {
-                if (e->needReparse()) {
-                    resetCppParser(e->parser());
-                    e->reparse();
-                }
-            } else
-                e->reparseIfNeeded();
-        }
-    }
+    reparseEditor(e);
     bool previousProjectMode = pMainWindow->debugger()->isForProject();
     pMainWindow->debugger()->setIsForProject(e->inProject());
     pMainWindow->bookmarkModel()->setIsForProject(e->inProject());
@@ -660,6 +753,11 @@ void EditorManager::onFileRenamed(Editor *e, const QString &oldFilename, const Q
         pMainWindow->bookmarkModel()->renameBookmarkFile(oldFilename,newFilename,false);
         pMainWindow->debugger()->breakpointModel()->renameBreakpointFilenames(oldFilename,newFilename,false);
     }
+    if (Editor *peer = peerOf(e)) {
+        peer->setFilename(newFilename);
+        peer->setIsNew(e->isNew());
+        updateEditorTabCaption(peer);
+    }
     updateEditorTabCaption(e);
 }
 
@@ -671,6 +769,11 @@ void EditorManager::onFileSaveAsed(Editor *e, const QString &oldFilename, const 
     if (!e->inProject()) {
         pMainWindow->bookmarkModel()->renameBookmarkFile(oldFilename,newFilename,false);
         pMainWindow->debugger()->breakpointModel()->renameBreakpointFilenames(oldFilename,newFilename,false);
+    }
+    if (Editor *peer = peerOf(e)) {
+        peer->setFilename(newFilename);
+        peer->setIsNew(e->isNew());
+        updateEditorTabCaption(peer);
     }
 }
 
@@ -699,6 +802,11 @@ void EditorManager::onEditorLinesInserted(int startLine, int count)
     pMainWindow->bookmarkModel()->onFileInsertLines(e->filename(), startLine,count, e->inProject());
     e->resetBreakpoints(pMainWindow->debugger()->breakpointModel().get());
     e->resetBookmarks(pMainWindow->bookmarkModel());
+    if (Editor *peer = peerOf(e)) {
+        pMainWindow->caretList().onLinesInserted(peer,startLine,count);
+        peer->resetBreakpoints(pMainWindow->debugger()->breakpointModel().get());
+        peer->resetBookmarks(pMainWindow->bookmarkModel());
+    }
 }
 
 void EditorManager::onEditorLinesRemoved(int startLine, int count)
@@ -715,6 +823,11 @@ void EditorManager::onEditorLinesRemoved(int startLine, int count)
     pMainWindow->bookmarkModel()->onFileDeleteLines(e->filename(),startLine,count,e->inProject());
     e->resetBreakpoints(pMainWindow->debugger()->breakpointModel().get());
     e->resetBookmarks(pMainWindow->bookmarkModel());
+    if (Editor *peer = peerOf(e)) {
+        pMainWindow->caretList().onLinesDeleted(peer,startLine,count);
+        peer->resetBreakpoints(pMainWindow->debugger()->breakpointModel().get());
+        peer->resetBookmarks(pMainWindow->bookmarkModel());
+    }
 }
 
 void EditorManager::onEditorLinesMerged(int removedLine, int intoLine)
@@ -777,6 +890,11 @@ void EditorManager::onEditorLineMoved(int fromLine, int toLine)
 
     e->resetBreakpoints(pMainWindow->debugger()->breakpointModel().get());
     e->resetBookmarks(pMainWindow->bookmarkModel());
+    if (Editor *peer = peerOf(e)) {
+        pMainWindow->caretList().onLinesMoved(peer, fromLine, toLine);
+        peer->resetBreakpoints(pMainWindow->debugger()->breakpointModel().get());
+        peer->resetBookmarks(pMainWindow->bookmarkModel());
+    }
 }
 
 void EditorManager::onEditorStatusChanged(QSynedit::StatusChanges changes)
@@ -787,17 +905,23 @@ void EditorManager::onEditorStatusChanged(QSynedit::StatusChanges changes)
     if (changes.testFlag(QSynedit::StatusChange::Modified)
             || changes.testFlag(QSynedit::StatusChange::ModifyChanged))
         mLastBreakpointActionWasUnbound = false;
+    // Per-view state follows the sender even when it is not active.
+    if (changes.testFlag(QSynedit::StatusChange::ModifyChanged)
+            || changes.testFlag(QSynedit::StatusChange::ReadOnlyChanged)
+            || changes.testFlag(QSynedit::StatusChange::Custom0)) {
+        updateEditorTabCaption(e);
+    }
+    // Global UI reflects only the active view. Shared-document edits notify
+    // every view, and a later notification from an inactive view must not
+    // overwrite the active view's menu/status state.
+    if (e != getEditor())
+        return;
     if (changes.testFlag(QSynedit::StatusChange::CaretX)
             || changes.testFlag(QSynedit::StatusChange::CaretY)) {
         pMainWindow->updateStatusbarForLineCol(e);
     }
     if (changes.testFlag(QSynedit::StatusChange::InsertMode) || changes.testFlag(QSynedit::StatusChange::ReadOnlyChanged)) {
         pMainWindow->updateForStatusbarModeInfo(e);
-    }
-    if (changes.testFlag(QSynedit::StatusChange::ModifyChanged)
-            || changes.testFlag(QSynedit::StatusChange::ReadOnlyChanged)
-            || changes.testFlag(QSynedit::StatusChange::Custom0)) {
-        updateEditorTabCaption(e);
     }
     if (changes.testFlag(QSynedit::StatusChange::ModifyChanged)
         || changes.testFlag(QSynedit::StatusChange::Modified)
@@ -808,7 +932,7 @@ void EditorManager::onEditorStatusChanged(QSynedit::StatusChanges changes)
     }
 
     if (changes.testFlag(QSynedit::StatusChange::CaretY)) {
-        pMainWindow->caretList().addCaret(e,e->caretY(),e->caretX());
+        pMainWindow->caretList().addCaret(e,e->caretLine(),e->caretCh());
         pMainWindow->updateCaretActions();
     }
 }
@@ -828,6 +952,20 @@ void EditorManager::onEditorFileEncodingChanged(Editor *e)
             unit->setRealEncoding(e->fileEncoding());
         }
     }
+    if (Editor *peer = peerOf(e))
+        peer->syncEncoding(e->editorEncoding(), e->fileEncoding());
+}
+
+void EditorManager::onEditorEncodingChanged(Editor *e)
+{
+    if (Editor *peer = peerOf(e))
+        peer->syncEncoding(e->editorEncoding(), e->fileEncoding());
+}
+
+void EditorManager::onEditorFileTypeChanged(Editor *e)
+{
+    if (Editor *peer = peerOf(e))
+        peer->syncFileTypeFromPeer(e->fileType());
 }
 
 QTabWidget *EditorManager::rightPageWidget() const
@@ -848,8 +986,10 @@ PCppParser EditorManager::sharedParser(QHash<ParserLanguage,std::weak_ptr<CppPar
         parser->setOnGetFileStream(
                     std::bind(
                         &EditorManager::getContentFromOpenedEditor,this,
-                        std::placeholders::_1, std::placeholders::_2));
-        resetCppParser(parser);
+                        std::placeholders::_1, std::placeholders::_2, std::placeholders::_3),
+                    std::bind(&EditorManager::getVersionOfOpenedEditor,
+                              this, std::placeholders::_1));
+        reconfigureCppParser(parser, {});
         parser->setEnabled(true);
         sharedParsers.insert(language,parser);
     }
@@ -859,7 +999,7 @@ PCppParser EditorManager::sharedParser(QHash<ParserLanguage,std::weak_ptr<CppPar
 void EditorManager::resetSharedParsers(QHash<ParserLanguage, std::weak_ptr<CppParser> > &sharedParsers)
 {
     foreach(std::weak_ptr<CppParser> parser, sharedParsers) {
-        resetCppParser(parser.lock());
+        reconfigureCppParser(parser.lock(), {});
     }
 }
 
@@ -904,8 +1044,11 @@ PCppParser EditorManager::createParserForEditor(Editor *editor)
             parser->setSharedByFiles(false);
             parser->setLanguage(editor->calcParserLanguage());
             parser->setOnGetFileStream(std::bind(&EditorManager::getContentFromOpenedEditor,
-                                                 this, std::placeholders::_1, std::placeholders::_2));
-            resetCppParser(parser);
+                                                 this, std::placeholders::_1,
+                                                 std::placeholders::_2, std::placeholders::_3),
+                                       std::bind(&EditorManager::getVersionOfOpenedEditor,
+                                                 this, std::placeholders::_1));
+            reconfigureCppParser(parser, {});
             parser->setEnabled(true);
             return parser;
         }
@@ -973,25 +1116,32 @@ Editor* EditorManager::getEditor(int index, QTabWidget* tabsWidget) const {
     return (Editor*)selectedWidget->widget(index);
 }
 
+bool EditorManager::saveEditorForClose(Editor *editor, bool force)
+{
+    if (force)
+        return editor->save(true, false);
+    QMessageBox::StandardButton reply = QMessageBox::question(
+                editor, QObject::tr("Save"),
+                QString(QObject::tr("Save changes to %1?")).arg(editor->filename()),
+                QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel);
+    if (reply == QMessageBox::Cancel)
+        return false;
+    if (reply == QMessageBox::Yes)
+        return editor->save(false, false);
+    editor->setModified(false);
+    return true;
+}
+
 bool EditorManager::closeEditor(Editor* editor, bool transferFocus, bool force) {
     QMutexLocker locker(&mMutex);
     if (editor == nullptr)
         return false;
     if (force) {
-        editor->save(true,false);
-    } else if ( (editor->modified()) && (!editor->empty())) {
-        // ask user if he wants to save
-        QMessageBox::StandardButton reply;
-        reply = QMessageBox::question(editor,QObject::tr("Save"),
-                                      QString(QObject::tr("Save changes to %1?")).arg(editor->filename()),
-                                      QMessageBox::Yes|QMessageBox::No|QMessageBox::Cancel);
-        if (reply == QMessageBox::Cancel) {
+        if (!saveEditorForClose(editor, true))
             return false;
-        } else if (reply == QMessageBox::Yes) {
-            if (!editor->save(false,false)) {
-                return false;
-            }
-        }
+    } else if (editor->modified() && !editor->empty()) {
+        if (!saveEditorForClose(editor, false))
+            return false;
     }
 
     beginUpdate();
@@ -1012,14 +1162,24 @@ bool EditorManager::closeEditor(Editor* editor, bool transferFocus, bool force) 
                 pMainWindow->project()->closeUnit(unit);
                 closed = true;
             }
-        } else {
-            editor->setInProject(false,false);
         }
     }
     if (!closed) {
         editor->setCppParser(nullptr);
-        if (!editor->isNew() && pMainWindow->visitHistoryManager()->addFile(editor->filename())) {
-            pMainWindow->rebuildOpenedFileHisotryMenu();
+        if (!editor->isNew()) {
+            // record the editor layout so reopening from the recent-files
+            // menu restores caret/scroll/wrap state
+            VisitRecord record;
+            record.filename = editor->filename();
+            record.caretX = editor->caretCh();
+            record.caretY = editor->caretLine();
+            record.topLine = editor->topLine();
+            record.topSegment = editor->topSegment();
+            record.left = editor->leftPos();
+            record.wordWrap = editor->wordWrap();
+            if (pMainWindow->visitHistoryManager()->addFile(record)) {
+                pMainWindow->rebuildOpenedFileHisotryMenu();
+            }
         }
         // Closing a tab must not drop the breakpoints of the file: they stay in
         // the breakpoint view (and in the session, like VSCode does), and are
@@ -1041,6 +1201,7 @@ bool EditorManager::closeEditor(Editor* editor, bool transferFocus, bool force) 
     }
     emit editorClosed();
     endUpdate();
+    reparseEditor(getEditor());
     return true;
 }
 
@@ -1059,6 +1220,12 @@ bool EditorManager::swapEditor(Editor *editor)
         // already moved): removing a tab by index would touch the wrong page.
         return false;
     }
+    QTabWidget *targetPage = (fromPageControl == mLeftPageWidget)
+            ? mRightPageWidget : mLeftPageWidget;
+    // keep the invariant that peer views never live in the same panel
+    Editor *peer = peerOf(editor);
+    if (peer && findPageControlForEditor(peer) == targetPage)
+        return false;
     if (!editor->inProject() && pSettings->codeCompletion().shareParser()) {
         // setCppParser would invalidate file
         editor->setCppParser(nullptr);
@@ -1066,13 +1233,15 @@ bool EditorManager::swapEditor(Editor *editor)
     if (fromPageControl == mLeftPageWidget) {
         mLeftPageWidget->removeTab(mLeftPageWidget->indexOf(editor));
         mRightPageWidget->addTab(editor, editor->caption());
+        updateEditorTabCaption(editor);
     } else {
         mRightPageWidget->removeTab(mRightPageWidget->indexOf(editor));
         mLeftPageWidget->addTab(editor, editor->caption());
+        updateEditorTabCaption(editor);
     }
     if (!editor->inProject() && pSettings->codeCompletion().shareParser()) {
         editor->setCppParser();
-        editor->reparseIfNeeded();
+        editor->reparse();
     }
     updateLayout();
     activeEditor(editor, true);
@@ -1085,6 +1254,125 @@ void EditorManager::saveAll()
         if (e->modified())
             e->save();
     }
+}
+
+void EditorManager::resetAutoSaveTimer()
+{
+    Q_ASSERT(mAutoSaveSettings);
+    if (!mAutoSaveSettings)
+        return;
+    if (mAutoSaveSettings->enableAutoSave()) {
+        mAutoSaveTimer.stop();
+        //minute to milliseconds
+        mAutoSaveTimer.start(mAutoSaveSettings->autoSaveInterval()*60*1000);
+        onAutoSaveTimeout();
+    } else {
+        mAutoSaveTimer.stop();
+    }
+}
+
+void EditorManager::setAutoSaveEnvironment(EditorSettings *settings,
+                                           AutoSaveCondition allowed,
+                                           AutoSaveCondition hasProject,
+                                           AutoSaveClock now)
+{
+    mAutoSaveSettings = settings;
+    mAutoSaveAllowed = allowed;
+    mAutoSaveHasProject = hasProject;
+    mAutoSaveNow = now;
+}
+
+void EditorManager::doAutoSave(Editor *e)
+{
+    if (!e || !e->canAutoSave())
+        return;
+    QString filename = e->filename();
+    try {
+        QFileInfo fileInfo(filename);
+        QDir parent = fileInfo.absoluteDir();
+        QString baseName = fileInfo.completeBaseName();
+        QString suffix = fileInfo.suffix();
+        switch(mAutoSaveSettings->autoSaveStrategy()) {
+        case assOverwrite:
+            e->save();
+            return;
+        case assAppendUnixTimestamp:
+            filename = parent.filePath(
+                        QString("%1.%2.%3")
+                        .arg(baseName)
+                        .arg(mAutoSaveNow().toSecsSinceEpoch())
+                        .arg(suffix));
+            break;
+        case assAppendFormatedTimeStamp: {
+            QDateTime time = mAutoSaveNow();
+            filename = parent.filePath(
+                        QString("%1.%2.%3")
+                        .arg(baseName,
+                             time.toString("yyyy.MM.dd.hh.mm.ss"),
+                             suffix));
+        }
+        }
+        if (e->isNew()) {
+            e->saveAs();
+        } else {
+            e->saveFile(filename);
+            e->setCanAutoSave(false);
+        }
+    } catch (FileError& error) {
+        emit autoSaveError(e, filename, error.reason());
+    }
+}
+
+void EditorManager::onAutoSaveTimeout()
+{
+    Q_ASSERT(mAutoSaveSettings);
+    if (!mAutoSaveSettings || !mAutoSaveAllowed())
+        return;
+    if (!mAutoSaveSettings->enableAutoSave())
+        return;
+    mAutoSaveTimer.stop();
+    {
+        auto action=finally([this]{
+            mAutoSaveTimer.start(mAutoSaveSettings->autoSaveInterval()*60*1000);
+        });
+        int updateCount = 0;
+        switch (mAutoSaveSettings->autoSaveTarget()) {
+        case astCurrentFile: {
+            Editor *e = getEditor();
+            doAutoSave(e);
+            updateCount++;
+        }
+            break;
+        case astAllOpennedFiles:
+            for (Editor *e: openedEditors()) {
+                doAutoSave(e);
+                updateCount++;
+            }
+            break;
+        case astAllProjectFiles:
+            if (!mAutoSaveHasProject())
+                return;
+            for (Editor *e: openedEditors()) {
+                if (!e->inProject())
+                    continue;
+                doAutoSave(e);
+                updateCount++;
+            }
+            //todo: auto save project files
+            break;
+        }
+        emit autoSaveFinished(updateCount);
+    }
+}
+
+bool EditorManager::saveAllForClose(bool force)
+{
+    for (int i = 0; i < pageCount(); ++i) {
+        Editor *editor = (*this)[i];
+        if (editor->modified() && !saveEditorForClose(editor, force))
+            return false;
+    }
+    return true;
 }
 
 bool EditorManager::saveAllForProject()
@@ -1231,16 +1519,17 @@ Editor *EditorManager::operator[](int index)
 }
 
 bool EditorManager::closeAll(bool force) {
-//    beginUpdate();
-//    auto end = finally([this] {
-//        this->endUpdate();
-//    });
+    if (!saveAllForClose(force))
+        return false;
+    beginUpdate();
+    auto action = finally([this] {
+        endUpdate();
+        reparseEditor(getEditor());
+    });
     while (mLeftPageWidget->count()>0) {
         Editor* e = getEditor(0,mLeftPageWidget);
         if (!e)     // the page can be gone while the tab is still there (see openedEditors())
             break;
-        if (e->parser())
-            resetCppParser(e->parser());
         if (!closeEditor(e,false,force)) {
             return false;
         }
@@ -1249,8 +1538,6 @@ bool EditorManager::closeAll(bool force) {
         Editor* e = getEditor(0,mRightPageWidget);
         if (!e)     // see above
             break;
-        if (e->parser())
-            resetCppParser(e->parser());
         if (!closeEditor(e,false,force)) {
             return false;
         }
@@ -1260,6 +1547,11 @@ bool EditorManager::closeAll(bool force) {
 
 bool EditorManager::closeOthers(Editor *editor)
 {
+    beginUpdate();
+    auto action = finally([this] {
+        endUpdate();
+        reparseEditor(getEditor());
+    });
     for (Editor* e: openedEditors()) {
         if (e!=editor) {
             if (!closeEditor(e,false,false)) {
@@ -1304,8 +1596,10 @@ Editor* EditorManager::getOpenedEditor(const QString &filename) const
     return nullptr;
 }
 
-bool EditorManager::getContentFromOpenedEditor(const QString &filename, QStringList &buffer) const
+bool EditorManager::getContentFromOpenedEditor(const QString &filename, QStringList &buffer,
+                                               int &version) const
 {
+    version = 0;
     if(mMutex.tryLock(0)){
         auto action = finally([this](){
             mMutex.unlock();
@@ -1316,9 +1610,23 @@ bool EditorManager::getContentFromOpenedEditor(const QString &filename, QStringL
         if (!e)
             return false;
         buffer = e->content();
+        version = e->document()->contentVersion();
         return true;
     } else
         return false;
+}
+
+int EditorManager::getVersionOfOpenedEditor(const QString &filename) const
+{
+    if (!mMutex.tryLock(0))
+        return 0;
+    auto action = finally([this] {
+        mMutex.unlock();
+    });
+    if (pMainWindow->isQuitting())
+        return 0;
+    Editor *editor = getOpenedEditor(filename);
+    return editor ? editor->document()->contentVersion() : 0;
 }
 
 void EditorManager::getVisibleEditors(Editor *&left, Editor *&right) const
@@ -1354,7 +1662,7 @@ MainWindow *EditorManager::mainWindow()
     return pMainWindow;
 }
 
-QTabWidget *EditorManager::findPageControlForEditor(Editor *e)
+QTabWidget *EditorManager::findPageControlForEditor(Editor *e) const
 {
     if (mLeftPageWidget->indexOf(e)!=-1)
         return mLeftPageWidget;

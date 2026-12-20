@@ -38,8 +38,8 @@ using PConstSyntaxer = std::shared_ptr<const Syntaxer>;
 class TokenAttribute;
 using PTokenAttribute = std::shared_ptr<TokenAttribute>;
 
-using FormatTokenHandler = std::function<void(PSyntaxer syntaxHighlighter, int line, int column, const QString& token,
-    PTokenAttribute& attr)>;
+// Tokens cover one complete source line; ch values remain 0-based source-line positions.
+using FormatTokensHandler = std::function<void(int line, PaintHighlightTokenList &tokens)>;
 class Exporter
 {
 
@@ -63,10 +63,10 @@ public:
      * @brief Exports the given range of the strings parameter to the output buffer.
      * @param doc
      * @param start
-     * @param stop
+     * @param end
      */
     void exportRange(const std::shared_ptr<const Document>& doc,
-                     CharPos start, CharPos stop);
+                     CharPos start, CharPos end);
     /**
      * @brief Saves the contents of the output buffer to a file.
      * @param AFileName
@@ -85,10 +85,10 @@ public:
     void setSyntaxer(PSyntaxer value);
 
     QString title() const;
-    void setTitle(const QString &Value);
+    void setTitle(const QString &value);
 
     bool useBackground() const;
-    void setUseBackground(bool Value);
+    void setUseBackground(bool value);
 
     NewlineType fileEndingType() const;
     void setFileEndingType(const NewlineType &fileEndingType);
@@ -111,8 +111,8 @@ public:
     QString defaultFilter() const;
     void setDefaultFilter(const QString &defaultFilter);
 
-    FormatTokenHandler onFormatToken() const;
-    void setOnFormatToken(const FormatTokenHandler &onFormatToken);
+    FormatTokensHandler onFormatTokens() const;
+    void setOnFormatTokens(const FormatTokensHandler &onFormatTokens);
 
     QByteArray buffer() const;
     const QString& text() const;
@@ -257,12 +257,10 @@ protected:
      */
     QString replaceReservedChars(const QString &token);
     /**
-     * @brief Sets the token attribute of the next token to determine the changes
-     *   of colors and font styles so the properties of the next token can be
-     *     added to the output buffer.
-     * @param attri
+     * @brief Applies the prepared token colors and font styles to the output buffer.
+     * @param token
      */
-    virtual void setTokenAttribute(PTokenAttribute attri);
+    virtual void setTokenAttribute(const PaintHighlightToken &token);
 
     virtual QString getStartLineNumberString(int startLine, int endLine);
     virtual QString getLineNumberString(int line);
@@ -270,10 +268,11 @@ protected:
 
 
     TextEncoder getEncoder() const;
+    double fontPointSize() const;
 private:
     QString mText;
     bool mFirstAttribute;
-    FormatTokenHandler mOnFormatToken;
+    FormatTokensHandler mOnFormatTokens;
 
 };
 }

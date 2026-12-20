@@ -60,14 +60,15 @@ FunctionTooltipWidget::FunctionTooltipWidget(QWidget *parent) :
 }
 
 void FunctionTooltipWidget::addTip(const QString &name, const QString& fullname,
-                                   const QString &returnType, const QString &args, const QString &noNameArgs)
+                                   const QString &returnType, const QStringList &params,
+                                   const QString &suffix)
 {
     PFunctionInfo info = std::make_shared<FunctionInfo>();
     info->name = name;
     info->fullname = fullname;
     info->returnType = returnType;
-    info->params = splitArgs(args);
-    info->nonameParams = splitArgs(noNameArgs);
+    info->params = params;
+    info->suffix = suffix;
     mInfos.append(info);
 }
 
@@ -95,23 +96,22 @@ void FunctionTooltipWidget::setParamPos(int newParamPos)
 
 void FunctionTooltipWidget::nextTip()
 {
-    if (mInfoIndex>=mInfos.length()-1) {
-        hide();
-        return;
+    if (mInfos.length()>0) {
+        mInfoIndex++;
+        if (mInfoIndex>=mInfos.length())
+            mInfoIndex = 0;
     }
-    if (mInfos.length()>0)
-        mInfoIndex = std::min(mInfoIndex+1,mInfos.length()-1);
     updateTip();
 }
 
 void FunctionTooltipWidget::previousTip()
 {
-    if (mInfoIndex==0) {
-        hide();
-        return ;
+    if (mInfos.length()>0) {
+        if (mInfoIndex == 0)
+            mInfoIndex = mInfos.length() - 1;
+        else
+            mInfoIndex--;
     }
-    if (mInfos.length()>0)
-        mInfoIndex = std::max(mInfoIndex-1,0);
     updateTip();
 }
 
@@ -125,8 +125,8 @@ void FunctionTooltipWidget::updateTip()
     if (mInfos.length()<=0)
         return;
     PFunctionInfo info = mInfos[mInfoIndex];
-    QString text = info->returnType+ " " + info->name;
-    QString originText = text;
+    QString text = info->returnType.toHtmlEscaped() + " " + info->name.toHtmlEscaped();
+    QString originText = info->returnType + " " + info->name;
     if (info->params.length()==0) {
         text += "()";
         originText += "()";
@@ -134,19 +134,20 @@ void FunctionTooltipWidget::updateTip()
         QStringList displayList;
         QStringList originList;
         for (int i=0;i<info->params.length();i++){
-            QString param = info->params[i];
-            originList.append(param);
-
-            param.replace("<","&lt;");
-            param.replace(">","&gt;");
+            QString param = info->params[i].toHtmlEscaped();
+            originList.append(info->params[i]);
             if (mParamIndex == i) {
                 displayList.append(QString("<b>%1</b>").arg(param));
             } else {
                 displayList.append(param);
             }
         }
-        text += "( "+displayList.join(", ") + ") ";
-        originText += "( "+originList.join(", ") + ") ";
+        text += "( "+displayList.join(", ") + ")";
+        originText += "( "+originList.join(", ") + ")";
+    }
+    if (!info->suffix.isEmpty()) {
+        text += " " + info->suffix.toHtmlEscaped();
+        originText += " " + info->suffix;
     }
     if (mInfos.length()>1) {
         mTotalLabel->setText(QString("%1/%2").arg(mInfoIndex+1).arg(mInfos.length()));
@@ -173,37 +174,6 @@ void FunctionTooltipWidget::guessFunction(int commas)
     }
     mInfoIndex = 0;
     return;
-}
-
-QStringList FunctionTooltipWidget::splitArgs(QString argStr)
-{
-    int i = 0;
-    // Split up argument string by ,
-    if (argStr.startsWith('(')) {
-        i = 1; // assume it starts with ( and ends with )
-    } else {
-        i = 0;
-    }
-    int paramStart = i;
-
-    QStringList result;
-    while (i < argStr.length()) {
-        if ((argStr[i] == ',')) {
-            // We've found "int* a" for example
-            QString s = argStr.mid(paramStart,i-paramStart);
-            result.append(s);
-            paramStart = i + 1; // step over ,
-        }
-        i++;
-    }
-    QString s = argStr.mid(paramStart,i-paramStart);
-    s=s.trimmed();
-    if (!s.isEmpty()) {
-        if (s.endsWith(')'))
-            s.truncate(s.length()-1);
-        result.append(s);
-    }
-    return result;
 }
 
 int FunctionTooltipWidget::minWidth() const

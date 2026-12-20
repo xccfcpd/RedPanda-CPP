@@ -271,6 +271,7 @@
     <addaction name="actionClose"/>
     <addaction name="actionMaximize_Editor"/>
     <addaction name="separator"/>
+    <addaction name="actionSplit_View"/>
     <addaction name="actionMove_To_Other_View"/>
     <addaction name="actionNext_Editor"/>
     <addaction name="actionPrevious_Editor"/>
@@ -346,6 +347,7 @@
     <addaction name="actionTool_Window_Bars"/>
     <addaction name="menuTool_Windows"/>
     <addaction name="actionStatus_Bar"/>
+    <addaction name="actionWord_Wrap"/>
     <addaction name="separator"/>
     <addaction name="actionToggle_Explorer_Panel"/>
     <addaction name="actionToggle_Messages_Panel"/>
@@ -1401,6 +1403,13 @@
            </property>
            <property name="text">
             <string>Search Again</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btnFindInFiles">
+           <property name="text">
+            <string>Find in Files...</string>
            </property>
           </widget>
          </item>
@@ -2588,6 +2597,11 @@
     <string>Find references</string>
    </property>
   </action>
+  <action name="actionLocate_in_Class_Browser">
+   <property name="text">
+    <string>Locate in Class Browser</string>
+   </property>
+  </action>
   <action name="actionOpen_Containing_Folder">
    <property name="text">
     <string>Open containing folder</string>
@@ -2693,6 +2707,11 @@
     <string>Export As HTML</string>
    </property>
   </action>
+  <action name="actionSplit_View">
+   <property name="text">
+    <string>Split View</string>
+   </property>
+  </action>
   <action name="actionMove_To_Other_View">
    <property name="text">
     <string>Move To Other View</string>
@@ -2763,6 +2782,14 @@
    </property>
    <property name="text">
     <string>Status Bar</string>
+   </property>
+  </action>
+  <action name="actionWord_Wrap">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Word Wrap</string>
    </property>
   </action>
   <action name="actionProject">
