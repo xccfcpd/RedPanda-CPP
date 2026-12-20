@@ -30,6 +30,7 @@
 #include <QApplication>
 #include <QMetaObject>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 
 EditorManager::EditorManager(QTabWidget* leftPageWidget,
@@ -308,19 +309,27 @@ void EditorManager::showLayout(LayoutShowType layout)
 
 void EditorManager::doRemoveEditor(Editor *e)
 {
+    QPointer<Editor> editorGuard(e);
+    if (!editorGuard)
+        return;
     clearBreakpointHistory(e);
     QTabWidget* parentPage=findPageControlForEditor(e);
     if (parentPage) {
         int index = parentPage->indexOf(e);
-        parentPage->removeTab(index);
+        if (index>=0)
+            parentPage->removeTab(index);
     }
+    // Removing a tab can run queued focus/show handlers. Never continue with a
+    // raw pointer if one of them already closed this editor.
+    if (!editorGuard)
+        return;
     // hand the structural-change wiring over to the surviving peer view
-    Editor *peer = peerOf(e);
+    QPointer<Editor> peer = peerOf(e);
     auto doc = e->document();
-    if (mStructuralWired.value(doc.get()) == e) {
+    if (mStructuralWired.value(doc.get()).data() == e) {
         mStructuralWired.remove(doc.get());
         if (peer) {
-            connectStructuralSignals(peer);
+            connectStructuralSignals(peer.data());
             mStructuralWired[doc.get()] = peer;
         }
     }
@@ -1281,7 +1290,9 @@ bool EditorManager::swapEditor(Editor *editor)
 
 void EditorManager::saveAll()
 {
-    for (Editor * e: openedEditors()) {
+    for (const QPointer<Editor>& e: openedEditors()) {
+        if (!e)
+            continue;
         if (e->modified())
             e->save();
     }
@@ -1375,7 +1386,9 @@ void EditorManager::onAutoSaveTimeout()
         }
             break;
         case astAllOpennedFiles:
-            for (Editor *e: openedEditors()) {
+            for (const QPointer<Editor>& e: openedEditors()) {
+                if (!e)
+                    continue;
                 doAutoSave(e);
                 updateCount++;
             }
@@ -1383,7 +1396,9 @@ void EditorManager::onAutoSaveTimeout()
         case astAllProjectFiles:
             if (!mAutoSaveHasProject())
                 return;
-            for (Editor *e: openedEditors()) {
+            for (const QPointer<Editor>& e: openedEditors()) {
+                if (!e)
+                    continue;
                 if (!e->inProject())
                     continue;
                 doAutoSave(e);
@@ -1408,7 +1423,9 @@ bool EditorManager::saveAllForClose(bool force)
 
 bool EditorManager::saveAllForProject()
 {
-    for (Editor * e: openedEditors()) {
+    for (const QPointer<Editor>& e: openedEditors()) {
+        if (!e)
+            continue;
         if (e->modified() && e->inProject()) {
             if (!e->save())
                 return false;
@@ -1419,7 +1436,9 @@ bool EditorManager::saveAllForProject()
 
 bool EditorManager::projectEditorsModified()
 {
-    for (Editor * e: openedEditors()) {
+    for (const QPointer<Editor>& e: openedEditors()) {
+        if (!e)
+            continue;
         if (e->modified() && e->inProject()) {
             return true;
         }
@@ -1429,7 +1448,9 @@ bool EditorManager::projectEditorsModified()
 
 void EditorManager::clearProjectEditorsModified()
 {
-    for (Editor * e: openedEditors()) {
+    for (const QPointer<Editor>& e: openedEditors()) {
+        if (!e)
+            continue;
         if (e->inProject()) {
             e->setModified(false);
         }
@@ -1453,21 +1474,29 @@ void EditorManager::endUpdate() {
 
 void EditorManager::applySettings()
 {
-    for (Editor* e: openedEditors())
+    for (const QPointer<Editor>& e: openedEditors()) {
+        if (!e)
+            continue;
         e->applySettings();
+    }
 }
 
 void EditorManager::applyColorSchemes(const QString& name)
 {
-    for (Editor* e: openedEditors())
+    for (const QPointer<Editor>& e: openedEditors()) {
+        if (!e)
+            continue;
         e->applyColorScheme(name);
+    }
 }
 
 bool EditorManager::isFileOpened(const QString &fullfilepath) const
 {
     QFileInfo fileInfo(fullfilepath);
     QString filename = fileInfo.absoluteFilePath();
-    for (Editor* e: openedEditors()) {
+    for (const QPointer<Editor>& e: openedEditors()) {
+        if (!e)
+            continue;
         if (e->filename().compare(filename)==0 || e->filename().compare(fullfilepath)==0)
             return true;
     }
@@ -1476,7 +1505,9 @@ bool EditorManager::isFileOpened(const QString &fullfilepath) const
 
 bool EditorManager::hasFilename(const QString &filename) const
 {
-    for (Editor* e: openedEditors()) {
+    for (const QPointer<Editor>& e: openedEditors()) {
+        if (!e)
+            continue;
         QFileInfo fileInfo(e->filename());
         QString name = fileInfo.fileName();
         if (name.compare(filename, PATH_SENSITIVITY)==0 )
@@ -1578,19 +1609,37 @@ bool EditorManager::closeAll(bool force) {
 
 bool EditorManager::closeOthers(Editor *editor)
 {
+    QPointer<Editor> keep(editor);
+    if (!keep)
+        return false;
     beginUpdate();
     auto action = finally([this] {
         endUpdate();
         reparseEditor(getEditor());
     });
-    for (Editor* e: openedEditors()) {
-        if (e!=editor) {
-            if (!closeEditor(e,false,false)) {
-                return false;
+    // Do not iterate a raw snapshot while closeEditor() deletes its entries
+    // (and may also close the peer view of a shared document). Re-read the
+    // live pages each round and only keep guarded pointers across calls.
+    QSet<const Editor*> tried;
+    while (true) {
+        QPointer<Editor> next;
+        for (const QPointer<Editor>& candidate: openedEditors()) {
+            if (candidate && candidate!=keep && !tried.contains(candidate.data())) {
+                next=candidate;
+                break;
             }
         }
+        if (!next)
+            break;
+        tried.insert(next.data());
+        if (!closeEditor(next,false,false))
+            return false;
     }
-    return true;
+    for (const QPointer<Editor>& e: openedEditors()) {
+        if (e && e!=keep)
+            return false;
+    }
+    return keep;
 }
 
 void EditorManager::forceCloseEditor(Editor *editor)
@@ -1702,9 +1751,9 @@ QTabWidget *EditorManager::findPageControlForEditor(Editor *e) const
     return nullptr;
 }
 
-QList<Editor*> EditorManager::openedEditors() const
+QList<QPointer<Editor>> EditorManager::openedEditors() const
 {
-    QList<Editor*> editors;
+    QList<QPointer<Editor>> editors;
     // QTabWidget::widget(i) returns nullptr while a tab is being removed: the page
     // leaves the internal QStackedWidget before the tab leaves the tab bar, so
     // count() and the pages disagree for a moment. Never dereference such a page.
@@ -1735,8 +1784,11 @@ void EditorManager::requestUpdateEditorBreakpoints()
 
 void EditorManager::updateEditorBookmarks()
 {
-    for (Editor * e: openedEditors())
+    for (const QPointer<Editor>& e: openedEditors()) {
+        if (!e)
+            continue;
         e->resetBookmarks(pMainWindow->bookmarkModel());
+    }
 }
 
 void EditorManager::updateEditorBreakpoints()

@@ -28,6 +28,7 @@
 #include <QDirIterator>
 #include <QTimer>
 #include <QSet>
+#include <QPointer>
 #include <functional>
 #include <QFileDialog>
 #include <QInputDialog>
@@ -1372,7 +1373,9 @@ void MainWindow::initDocks()
 
 void MainWindow::removeActiveBreakpoints()
 {
-    for (Editor* e: mEditorManager->openedEditors()) {
+    for (const QPointer<Editor>& e: mEditorManager->openedEditors()) {
+        if (!e)
+            continue;
         e->removeActiveBreakpoint();
     }
 }
@@ -2508,7 +2511,9 @@ bool MainWindow::parsing()
 {
     if (mProject && mProject->cppParser() && mProject->cppParser()->parsing())
         return true;
-    for (Editor * editor: mEditorManager->openedEditors()) {
+    for (const QPointer<Editor>& editor: mEditorManager->openedEditors()) {
+        if (!editor)
+            continue;
         if (editor->parser() && editor->parser()->parsing())
             return true;
     }
@@ -3696,7 +3701,9 @@ bool MainWindow::saveLastOpens()
         rootObj["lastProject"]=mProject->filename();
     }
     QJsonArray filesArray;
-    for (Editor * editor: mEditorManager->openedEditors()) {
+    for (const QPointer<Editor>& editor: mEditorManager->openedEditors()) {
+        if (!editor)
+            continue;
       QJsonObject fileObj;
       if (editor->isNew()) {
           if (!editor->modified())
@@ -4557,7 +4564,9 @@ void MainWindow::onLstProblemSetContextMenu(const QPoint &pos)
         QActionGroup *actionGroup = new QActionGroup(menuSetAnswer);
         bool answerFound=false;
         menuSetAnswer->setTitle(tr("Set answer to..."));
-        for (Editor *e: mEditorManager->openedEditors()) {
+        for (const QPointer<Editor>& e: mEditorManager->openedEditors()) {
+            if (!e)
+                continue;
             QString filename = e->filename();
             QAction* action = new QAction(filename,menuSetAnswer);
             action->setCheckable(true);
@@ -5091,7 +5100,9 @@ void MainWindow::onBookmarkRemove()
 void MainWindow::onBookmarkRemoveAll()
 {
     mBookmarkModel->clear(mBookmarkModel->isForProject());
-    for (Editor * editor: mEditorManager->openedEditors()) {
+    for (const QPointer<Editor>& editor: mEditorManager->openedEditors()) {
+        if (!editor)
+            continue;
         if (editor->inProject() == mBookmarkModel->isForProject())
             editor->clearBookmarks();
     }
@@ -6058,7 +6069,9 @@ void MainWindow::prepareProjectForCompile()
     if (!mProject->saveUnits())
         return;
     // Check if saves have been succesful
-    for (Editor * e: mEditorManager->openedEditors()) {
+    for (const QPointer<Editor>& e: mEditorManager->openedEditors()) {
+        if (!e)
+            continue;
         if (e->inProject() && e->modified())
             return;
     }
@@ -7671,7 +7684,8 @@ void MainWindow::on_actionBack_triggered()
     const PEditorCaret &caret = mCaretList.gotoAndGetPrevious();
     mCaretList.pause();
     if (caret) {
-        mEditorManager->activeEditorAndSetCaret(caret->editor,QSynedit::CharPos{caret->aChar,caret->line});
+        if (caret->editor)
+            mEditorManager->activeEditorAndSetCaret(caret->editor,QSynedit::CharPos{caret->aChar,caret->line});
     }
     mCaretList.unPause();
     updateCaretActions();
@@ -7683,7 +7697,8 @@ void MainWindow::on_actionForward_triggered()
     const PEditorCaret &caret = mCaretList.gotoAndGetNext();
     mCaretList.pause();
     if (caret) {
-        mEditorManager->activeEditorAndSetCaret(caret->editor, QSynedit::CharPos{caret->aChar,caret->line});
+        if (caret->editor)
+            mEditorManager->activeEditorAndSetCaret(caret->editor, QSynedit::CharPos{caret->aChar,caret->line});
     }
     mCaretList.unPause();
     updateCaretActions();
@@ -8632,7 +8647,9 @@ void MainWindow::reparseNonProjectEditors()
     if (pSettings->codeCompletion().shareParser()) {
         mEditorManager->resetSharedParsers();
     } else {
-        for (Editor* e: mEditorManager->openedEditors()) {
+        for (const QPointer<Editor>& e: mEditorManager->openedEditors()) {
+            if (!e)
+                continue;
             if (!e->inProject()) {
                 if (!pSettings->codeCompletion().shareParser()) {
                     reconfigureCppParser(e->parser(), {});
@@ -8640,7 +8657,9 @@ void MainWindow::reparseNonProjectEditors()
             }
         }
     }
-    for (Editor* e: mEditorManager->openedEditors()) {
+    for (const QPointer<Editor>& e: mEditorManager->openedEditors()) {
+        if (!e)
+            continue;
         if (!e->inProject()) {
             if (e->isVisible()) {
                 e->reparse();

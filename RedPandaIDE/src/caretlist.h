@@ -22,11 +22,12 @@
 #include <QObject>
 #include <QMap>
 #include <QList>
+#include <QPointer>
 
 class Editor;
 
 struct EditorCaret{
-    Editor* editor;
+    QPointer<Editor> editor;
     int line;
     int aChar;
 };

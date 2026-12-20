@@ -19,6 +19,8 @@ private slots:
     void test_shared_parser_switches_editors();
     void test_split_panels_use_their_own_parsers();
     void test_batch_update_reparses_only_final_editor();
+    void test_openedEditorsSnapshotBecomesNullWhenEditorIsDeleted();
+    void test_caretEntryDoesNotKeepDanglingEditor();
 
 private:
     Editor *addEditor(const QString &fileName, const QStringList &content,

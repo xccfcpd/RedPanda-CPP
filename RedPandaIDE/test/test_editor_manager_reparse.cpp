@@ -3,6 +3,7 @@
 #include "test_editor_manager_reparse.h"
 #include "src/editormanager.h"
 #include "src/settings/codecompletionsettings.h"
+#include "src/caretlist.h"
 #include <qsynedit/syntaxer/cpp.h>
 #include <qsynedit/formatter/cppformatter.h>
 
@@ -119,4 +120,43 @@ void TestEditorManagerReparse::test_batch_update_reparses_only_final_editor()
     QVERIFY(parser->findStatementOf(last->filename(), "last_value", 0));
     QVERIFY(!parser->findStatementOf(last->filename(), "first_value", 0));
     last->hide();
+}
+
+// closeOthers() and auto-save iterate a snapshot of the open editors while
+// closeEditor() may delete entries. A snapshot must not turn into a raw
+// dangling pointer in that case.
+void TestEditorManagerReparse::test_openedEditorsSnapshotBecomesNullWhenEditorIsDeleted()
+{
+    PCppParser parser = mManager->sharedParser(ParserLanguage::CPlusPlus, &mLeftTabs);
+    Editor *first = addEditor("guard-first.cpp", {"int first;"}, &mLeftTabs, parser);
+    Editor *second = addEditor("guard-second.cpp", {"int second;"}, &mLeftTabs, parser);
+
+    const QList<QPointer<Editor>> snapshot = mManager->openedEditors();
+    QCOMPARE(snapshot.size(), 2);
+    QCOMPARE(snapshot[0].data(), first);
+    QCOMPARE(snapshot[1].data(), second);
+
+    mLeftTabs.removeTab(mLeftTabs.indexOf(first));
+    delete first;
+    QVERIFY(snapshot[0].isNull());
+    QCOMPARE(snapshot[1].data(), second);
+}
+
+// The caret (Back/Forward) history must not retain a raw pointer to a deleted
+// editor. Production removes the entries in doRemoveEditor(); this test also
+// checks that a missed removal is harmless instead of dereferencing freed memory.
+void TestEditorManagerReparse::test_caretEntryDoesNotKeepDanglingEditor()
+{
+    PCppParser parser = mManager->sharedParser(ParserLanguage::CPlusPlus, &mLeftTabs);
+    Editor *first = addEditor("caret-first.cpp", {"int first;"}, &mLeftTabs, parser);
+    Editor *second = addEditor("caret-second.cpp", {"int second;"}, &mLeftTabs, parser);
+    CaretList carets;
+    carets.addCaret(first, 0, 1);
+    carets.addCaret(second, 0, 2);
+
+    mLeftTabs.removeTab(mLeftTabs.indexOf(first));
+    delete first;
+    const PEditorCaret &previous = carets.gotoAndGetPrevious();
+    QVERIFY(previous);
+    QVERIFY(!previous->editor);
 }

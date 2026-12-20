@@ -19,6 +19,7 @@
 
 #include <QAbstractListModel>
 #include <QDialog>
+#include <QPointer>
 
 namespace Ui {
 class FilePropertiesDialog;
@@ -53,7 +54,7 @@ private:
                   int &charCounts);
 private:
     FilePropertiesModel mModel;
-    Editor * mActiveEditor;
+    QPointer<Editor> mActiveEditor;
 private:
     Ui::FilePropertiesDialog *ui;
 

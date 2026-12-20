@@ -22,6 +22,7 @@
 #include <QWidget>
 #include <QRecursiveMutex>
 #include <QHash>
+#include <QPointer>
 #include <QScopedValueRollback>
 #include <QDateTime>
 #include <QTimer>
@@ -123,7 +124,9 @@ public:
     // The pages of the two tab widgets. QTabWidget::widget(i) returns nullptr while
     // a tab is being removed: the page leaves the internal stack before the tab is
     // removed from the tab bar, so count() and the pages disagree for a moment.
-    QList<Editor*> openedEditors() const;
+    // A snapshot may outlive callbacks that close editors (closeOthers,
+    // auto-save, parsing): QPointer entries become null instead of dangling.
+    QList<QPointer<Editor>> openedEditors() const;
 
     MainWindow * mainWindow();
 
@@ -243,7 +246,7 @@ private:
     QSplitter *mSplitter;
     QWidget *mPanel;
     int mUpdateCount;
-    QHash<const QSynedit::Document*, Editor*> mStructuralWired;
+    QHash<const QSynedit::Document*, QPointer<Editor>> mStructuralWired;
     QHash<ParserLanguage,std::weak_ptr<CppParser>> mSharedParsers;
     QHash<ParserLanguage,std::weak_ptr<CppParser>> mSharedParsersForRight;
     QHash<ParserLanguage,std::weak_ptr<CppParser>> mSharedParsersForLeft;
