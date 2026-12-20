@@ -70,6 +70,13 @@ Debugger::Debugger(QObject *parent) : QObject{parent},
 
     connect(mWatchModel.get(), &WatchModel::fetchChildren,
             this, &Debugger::fetchVarChildren);
+    connect(mBreakpointModel.get(), &BreakpointModel::breakpointConditionEdited,
+            this, [this](int index, bool forProject) {
+        QMutexLocker locker{&mClientMutex};
+        PBreakpoint breakpoint = mBreakpointModel->breakpoint(index, forProject);
+        if (mClient && breakpoint)
+            mClient->setBreakpointCondition(breakpoint);
+    });
 
     setIsForProject(false);
 }

@@ -1367,6 +1367,17 @@ void TestBreakpointRemap::test_breakpointEnabledColumnAndModelState()
     QVERIFY(!model.setData(QModelIndex(), Qt::Checked, Qt::CheckStateRole));
     QVERIFY(!model.setData(model.index(100, 3, QModelIndex()),
                            Qt::Checked, Qt::CheckStateRole));
+    // The condition cell can be edited in place and survives clearing it.
+    QModelIndex conditionIndex = model.index(0, 2, QModelIndex());
+    QVERIFY(model.flags(conditionIndex).testFlag(Qt::ItemIsEditable));
+    QVERIFY(model.setData(conditionIndex, QStringLiteral("i == 2"), Qt::EditRole));
+    QCOMPARE(bp->condition, QStringLiteral("i == 2"));
+    QCOMPARE(model.data(conditionIndex, Qt::DisplayRole).toString(),
+             QStringLiteral("i == 2"));
+    QVERIFY(model.setData(conditionIndex, QString(), Qt::EditRole));
+    QVERIFY(bp->condition.isEmpty());
+    QVERIFY(!model.setData(model.index(100, 2, QModelIndex()),
+                           QStringLiteral("x"), Qt::EditRole));
 }
 
 // A formatter can join the continuation lines of a split statement.  The

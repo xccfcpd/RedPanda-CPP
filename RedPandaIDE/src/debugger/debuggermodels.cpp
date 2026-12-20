@@ -152,16 +152,27 @@ QVariant BreakpointModel::headerData(int section, Qt::Orientation orientation, i
 Qt::ItemFlags BreakpointModel::flags(const QModelIndex &index) const
 {
     Qt::ItemFlags result = QAbstractTableModel::flags(index);
-    if (index.isValid() && index.column()==3)
-        result |= Qt::ItemIsUserCheckable;
+    if (index.isValid()) {
+        if (index.column()==2)
+            result |= Qt::ItemIsEditable;
+        if (index.column()==3)
+            result |= Qt::ItemIsUserCheckable;
+    }
     return result;
 }
 
 bool BreakpointModel::setData(const QModelIndex &index, const QVariant &value, int role)
 {
-    if (!index.isValid() || index.column()!=3 || role!=Qt::CheckStateRole)
+    if (!index.isValid() || index.row()<0 || index.row()>=breakpoints(mIsForProject).count())
         return false;
-    if (index.row()<0 || index.row()>=breakpoints(mIsForProject).count())
+    if (index.column()==2 && role==Qt::EditRole) {
+        PBreakpoint breakpoint = setBreakPointCondition(index.row(), value.toString(), mIsForProject);
+        if (!breakpoint)
+            return false;
+        emit breakpointConditionEdited(index.row(), mIsForProject);
+        return true;
+    }
+    if (index.column()!=3 || role!=Qt::CheckStateRole)
         return false;
     setBreakpointEnabled(index.row(), value.toInt()==Qt::Checked, mIsForProject);
     return true;
@@ -380,7 +391,11 @@ void BreakpointModel::invalidateAllBreakpointNumbers()
 
 PBreakpoint BreakpointModel::setBreakPointCondition(int index, const QString &condition,bool forProject)
 {
+    if (index<0 || index>=breakpoints(forProject).count())
+        return PBreakpoint();
     PBreakpoint breakpoint = breakpoints(forProject)[index];
+    if (!breakpoint)
+        return breakpoint;
     breakpoint->condition = condition;
     if (forProject==mIsForProject)
         emit dataChanged(createIndex(index,0),createIndex(index,2));

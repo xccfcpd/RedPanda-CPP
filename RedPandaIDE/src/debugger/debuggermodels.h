@@ -185,6 +185,9 @@ public:
 
     PBreakpoint breakpoint(int index, bool forProject) const;
 
+signals:
+    void breakpointConditionEdited(int index, bool forProject);
+
 public slots:
     void updateBreakpointNumber(const QString& filename, int line, int number, const QString& condition = QString());
     void invalidateAllBreakpointNumbers(); // call this when gdb is stopped

@@ -3372,6 +3372,8 @@ void MainWindow::createCustomActions()
     connect(mBreakpointViewRemoveAction,&QAction::triggered,
             this, &MainWindow::onBreakpointRemove);
     mAddBreakpointAction = createAction(tr("Add Breakpoint..."), this);
+    mAddBreakpointAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+F4")));
+    addAction(mAddBreakpointAction);
     connect(mAddBreakpointAction, &QAction::triggered,
             this, &MainWindow::onAddBreakpoint);
     QAction* addBookmarkAction = createAction(tr("Add Bookmark..."), this);
@@ -7933,6 +7935,10 @@ void MainWindow::on_tblStackTrace_doubleClicked(const QModelIndex &index)
 
 void MainWindow::on_tblBreakpoints_doubleClicked(const QModelIndex &index)
 {
+    // The condition cell is edited in place; only the file/line cells jump to
+    // the source location.
+    if (index.column()==2)
+        return;
     PBreakpoint breakpoint = mDebugger->breakpointModel()->breakpoint(
                 index.row(),
                 mDebugger->isForProject());
