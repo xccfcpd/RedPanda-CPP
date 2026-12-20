@@ -1578,3 +1578,43 @@ void TestBreakpointRemap::test_breakpointToggleUsesApplicationUndo()
     QVERIFY(!mEditor->canRedoBreakpoint());
     mEditor->setBreakpointHistoryFuncs(nullptr, nullptr);
 }
+
+void TestBreakpointRemap::test_breakpointHistoryWithExistingTextUndoDoesNotAbort()
+{
+    mEditor->setContent(QStringList({"int main() {", "return 0;", "}"}));
+    mEditor->setCaretPos(QSynedit::CharPos{12, 0});
+    QTest::keyPress(mEditor.get(), 'x');
+    const QStringList edited = mEditor->content();
+    QVERIFY(mEditor->undoStackDepth() > 0);
+
+    int undoCount = 0;
+    int redoCount = 0;
+    bool canUndo = false;
+    bool canRedo = false;
+    mEditor->setBreakpointHistoryFuncs(
+                [&undoCount, &canUndo, &canRedo](Editor*) {
+                    ++undoCount; canUndo = false; canRedo = true; return true; },
+                [&redoCount, &canUndo, &canRedo](Editor*) {
+                    ++redoCount; canUndo = true; canRedo = false; return true; },
+                [&canUndo](const Editor*) { return canUndo; },
+                [&canRedo](const Editor*) { return canRedo; });
+    mEditor->addBreakpoint(1);
+    // This is the boundary call made by EditorManager after recording a
+    // breakpoint toggle. The editor has text history but no open edit block.
+    mEditor->breakUndoGroup();
+    canUndo = true;
+    QVERIFY(mEditor->canUndoBreakpoint());
+    mEditor->undo();
+    QCOMPARE(undoCount, 1);
+    QCOMPARE(mEditor->content(), edited);
+    mEditor->redo();
+    QCOMPARE(redoCount, 1);
+    QCOMPARE(mEditor->content(), edited);
+
+    // The text history behind the breakpoint action must still be usable.
+    mEditor->setBreakpointHistoryFuncs(nullptr, nullptr);
+    mEditor->undo();
+    QVERIFY(mEditor->content() != edited);
+    mEditor->redo();
+    QCOMPARE(mEditor->content(), edited);
+}

@@ -752,7 +752,19 @@ int QSynEdit::undoStackDepth() const
 
 void QSynEdit::breakUndoGroup()
 {
-    addGroupUndoBreak();
+    if (mUndoing || !mOptions.testFlag(EditorOption::GroupUndo))
+        return;
+    // This public entry point is also used by application-level undo actions
+    // (the IDE's breakpoint toggles) when no text edit transaction is open.
+    // Wrap the boundary in its own real undo block instead of appending an
+    // unowned GroupBreak that violates UndoList::addChange()'s inBlock()
+    // invariant. The boundary is ignored by undoStackDepth(); when a later
+    // edit is made it still prevents group undo from joining the old edit.
+    mUndoList->beginBlock(caretPos(), mSelectionBegin, mSelectionEnd,
+                          mActiveSelectionMode);
+    mUndoList->addGroupBreak();
+    mUndoList->endBlock(caretPos(), mSelectionBegin, mSelectionEnd,
+                        mActiveSelectionMode);
 }
 
 void QSynEdit::clearRedoHistory()
@@ -5889,9 +5901,24 @@ void QSynEdit::doRedo()
         redoedNumbers.insert(poppedItem->changeNumber());
         mUndoList->restoreChange(poppedItem);
     }
+    item = mRedoList->peekItem();
+    if (!item) {
+        // The standalone boundary inserted by breakUndoGroup() can be the
+        // only redo item left after all text changes have been redone.
+        foreach(size_t number, redoedNumbers) {
+            mUndoList->restoreCaretAndSelInfos(
+                        number,
+                        mRedoList->caretAndSelBeforeChange(number),
+                        mRedoList->caretAndSelAfterChange(number));
+            mRedoList->removeCaretAndSelInfo(number);
+        }
+        updateModifiedStatusForUndoRedo();
+        mDocument->notifyUndoRedoStateChanged();
+        endEditing();
+        return;
+    }
     ChangeReason lastChange = mRedoList->lastChangeReason();
     bool keepGoing;
-    item = mRedoList->peekItem();
     PCaretAndSelectionInfo endInfo;
     do {
       doRedoItem();
@@ -5904,7 +5931,7 @@ void QSynEdit::doRedo()
         if (item->changeNumber() == oldChangeNumber)
             keepGoing = true;
         else {
-            keepGoing = (mOptions.testFlag(EditorOption::GroupUndo)
+          keepGoing = (mOptions.testFlag(EditorOption::GroupUndo)
                          && (lastChange == item->changeReason())
                          && (isGroupChange(item->changeReason())));
         }

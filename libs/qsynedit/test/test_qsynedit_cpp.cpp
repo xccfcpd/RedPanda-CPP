@@ -11112,6 +11112,53 @@ void TestQSyneditCpp::test_grouped_editing_undo_redo()
     mEdit->setReadOnly(false);
 }
 
+void TestQSyneditCpp::test_standalone_undo_group_break_with_text_history()
+{
+    clearContent();
+    mEdit->loadContent(QStringList({"abc"}));
+    mEdit->setCaretPos(CharPos{3,0});
+    QTest::keyPress(mEdit.get(), 'x');
+    QCOMPARE(mEdit->content(), QStringList({"abcx"}));
+    const int depthBefore = mEdit->undoStackDepth();
+    QVERIFY(depthBefore > 0);
+
+    // EditorManager calls this after toggling a breakpoint while the editor
+    // is not inside a text editing transaction.
+    mEdit->breakUndoGroup();
+    QCOMPARE(mEdit->content(), QStringList({"abcx"}));
+    QCOMPARE(mEdit->undoStackDepth(), depthBefore);
+
+    // The boundary must stop typing on either side from undoing together.
+    QTest::keyPress(mEdit.get(), 'y');
+    QCOMPARE(mEdit->content(), QStringList({"abcxy"}));
+    mEdit->undo();
+    QCOMPARE(mEdit->content(), QStringList({"abcx"}));
+    mEdit->undo();
+    QCOMPARE(mEdit->content(), QStringList({"abc"}));
+    mEdit->redo();
+    QCOMPARE(mEdit->content(), QStringList({"abcx"}));
+    mEdit->redo();
+    QCOMPARE(mEdit->content(), QStringList({"abcxy"}));
+
+    // Also cover a boundary immediately after the newest edit: once the text
+    // is redone the redo stack contains the boundary with no following change.
+    clearContent();
+    mEdit->loadContent(QStringList({"abc"}));
+    mEdit->setCaretPos(CharPos{3,0});
+    QTest::keyPress(mEdit.get(), 'd');
+    mEdit->breakUndoGroup();
+    mEdit->undo();
+    QCOMPARE(mEdit->content(), QStringList({"abc"}));
+    mEdit->redo();
+    QCOMPARE(mEdit->content(), QStringList({"abcd"}));
+    mEdit->redo();
+    QCOMPARE(mEdit->content(), QStringList({"abcd"}));
+    mEdit->undo();
+    QCOMPARE(mEdit->content(), QStringList({"abc"}));
+    mEdit->redo();
+    QCOMPARE(mEdit->content(), QStringList({"abcd"}));
+}
+
 void TestQSyneditCpp::test_nested_grouped_editing()
 {
     QStringList text({

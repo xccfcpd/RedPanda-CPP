@@ -16,6 +16,7 @@ private slots:
     void test_undoOfALineDeletionRestoresItsBreakpoint();
     void test_plainInsertionDoesNotRestoreADeletedBreakpoint();
     void test_breakpointToggleUsesApplicationUndo();
+    void test_breakpointHistoryWithExistingTextUndoDoesNotAbort();
     void test_addBreakpointOnAnEmptyLineSnapsToCode();
     void test_addBreakpointOnAnEmptyLineSkipsBracesAndComments();
     void test_addBreakpointOnAnEmptyLineSkipsElseAndAccessSpecifiers();
