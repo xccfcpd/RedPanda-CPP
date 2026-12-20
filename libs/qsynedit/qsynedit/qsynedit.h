@@ -979,11 +979,17 @@ private:
     int mEditingCount;
     bool mUseCodeFolding;
     bool mLargeFileMode = false;
-    // While > 0, line insertions/deletions made by the document are not
+    // When true, the next insertion/deletion change from the document is not
     // reported through linesInserted()/linesDeleted(): the caller reports the
     // lines that really appear or disappear itself (see the *WithoutReporting
-    // helpers and doMergeWithNextLine()).
-    int mSuppressLineSignals = 0;
+    // helpers and doMergeWithNextLine()). The flag is consumed when the
+    // document's outer update actually emits the change set.
+    bool mSuppressNextInsertSignal = false;
+    bool mSuppressNextDeleteSignal = false;
+    // linesSplit() report of the undo running, emitted after doUndo() flushes the
+    // document's own line signals (see doUndoItem()).
+    int mPendingLinesSplitLine = -1;
+    int mPendingLinesSplitNewLine = -1;
     bool  mAlwaysShowCaret;
     CharPos mSelectionBegin;
     CharPos mSelectionEnd;

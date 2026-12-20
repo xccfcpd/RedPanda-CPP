@@ -5945,23 +5945,21 @@ QMap<int,int> Editor::replaceContentAndRemap(const QString &newContent, bool doR
     anchors.insert(oldTopLine, lineAnchor(oldTopLine));
 
     beginEditing();
-    // The undo items replaceAll() is about to add are the replacement of the whole
-    // document: marking them is what tells a later undo/redo that its line reports
-    // must not reach the models (see doUndo()).
+    // The document's line signals are emitted when the outermost endEditing()
+    // flushes the pending change set, so the replacing flag must stay up for
+    // the whole replacement (the models skip their incremental bookkeeping while
+    // isReplacingContent() is true).
+    ++mReplacingContentDepth;
+    auto replacingGuard = finally([this]{ --mReplacingContentDepth; });
+    // The undo items of this replacement are marked as a whole-content change:
+    // that tells a later undo/redo that its line reports must not reach the
+    // models (see doUndo()).
     beginWholeContentChange();
     QSynedit::EditorOptions oldOptions = getOptions();
     QSynedit::EditorOptions newOptions = oldOptions;
     newOptions.setFlag(QSynedit::EditorOption::AutoIndent,false);
     setOptions(newOptions);
-    {
-        // While the whole content is replaced, the models must not do their
-        // incremental line bookkeeping: they would take it for "every line was
-        // deleted" and drop or shift the markers of this file (see
-        // isReplacingContent()).
-        ++mReplacingContentDepth;
-        auto guard = finally([this]{ --mReplacingContentDepth; });
-        QSynEdit::replaceContent(newContent);
-    }
+    QSynEdit::replaceContent(newContent);
     QMap<int,int> lineMap = remapLinesByAnchor(anchors);
     // the models move / re-anchor the markers of this file on the code they are on.
     // They are told before the caret is moved to its new line: see loadFile().

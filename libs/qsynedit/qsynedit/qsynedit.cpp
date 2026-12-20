@@ -5493,6 +5493,8 @@ void QSynEdit::doUndo()
         return;
 
     QSet<size_t> undoedNumbers;
+    mPendingLinesSplitLine = -1;
+    mPendingLinesSplitNewLine = -1;
 
     beginEditing();
     //Remove Group Break;
@@ -5547,6 +5549,13 @@ void QSynEdit::doUndo()
     updateModifiedStatusForUndoRedo();
     mDocument->notifyUndoRedoStateChanged();
     endEditing();
+    if (mPendingLinesSplitLine>=0) {
+        const int splitLine = mPendingLinesSplitLine;
+        const int newLine = mPendingLinesSplitNewLine;
+        mPendingLinesSplitLine = -1;
+        mPendingLinesSplitNewLine = -1;
+        emit linesSplit(splitLine, newLine);
+    }
     onChanged();
 }
 
@@ -5556,6 +5565,9 @@ void QSynEdit::doUndoItem()
     beginEditing();
     bool changeScrollPastEol = ! mOptions.testFlag(EditorOption::ScrollPastEol);
     mOptions.setFlag(EditorOption::ScrollPastEol);
+    // The linesSplit() report must come after the document's own line signals
+    // (linesInserted etc.), which are emitted when doUndo()'s outermost
+    // endEditing() flushes the change set. Remember it here for doUndo().
     auto action = finally([&,this]{
         endEditing();
         if (changeScrollPastEol)
@@ -5680,16 +5692,21 @@ void QSynEdit::doUndoItem()
             // that are on the line that is split (see doMergeWithNextLine()).
             if (shouldInsertAfterCurrentLine(startPos.line, leftStr, rightStr)) {
                 properSetLine(startPos.line, leftStr, false);
-                properInsertLine(startPos.line+1, rightStr, true);
+                insertLineWithoutReporting(startPos.line+1, rightStr, true);
             } else {
-                properInsertLine(startPos.line, leftStr,false);
+                insertLineWithoutReporting(startPos.line, leftStr, false);
                 properSetLine(startPos.line+1, rightStr, true);
             }
             setCaretPos(item->changeStartPos());
+            // Report the line the document really gains (the next one) before the
+            // split: the document's own signal is deferred to the end of the outer
+            // edit and suppressed by insertLineWithoutReporting().
+            emit linesInserted(startPos.line+1, 1);
             // The line is split back, and the text of the line that was merged is on
             // the new one: the markers the application moved onto the merged line (see
             // doMergeWithNextLine()) come back on the line they were set on.
-            emit linesSplit(startPos.line, startPos.line+1);
+            mPendingLinesSplitLine = startPos.line;
+            mPendingLinesSplitNewLine = startPos.line+1;
             endEditing();
             mRedoList->addRedo(
                         item->changeReason(),
@@ -5710,14 +5727,16 @@ void QSynEdit::doUndoItem()
             // Undoing a merge: see MergeWithNextLine above.
             if (shouldInsertAfterCurrentLine(startPos.line, leftStr, rightStr)) {
                 properSetLine(startPos.line, leftStr, false);
-                properInsertLine(startPos.line+1, rightStr, true);
+                insertLineWithoutReporting(startPos.line+1, rightStr, true);
             } else {
-                properInsertLine(startPos.line, leftStr,false);
+                insertLineWithoutReporting(startPos.line, leftStr, false);
                 properSetLine(startPos.line+1, rightStr, true);
             }
             setCaretPos(item->changeEndPos());
             // The line is split back too: see the MergeWithNextLine case above.
-            emit linesSplit(startPos.line, startPos.line+1);
+            emit linesInserted(startPos.line+1, 1);
+            mPendingLinesSplitLine = startPos.line;
+            mPendingLinesSplitNewLine = startPos.line+1;
             endEditing();
             mRedoList->addRedo(
                         item->changeReason(),
@@ -5746,8 +5765,10 @@ void QSynEdit::doUndoItem()
             doInsertText(startPos,item->changeText(),item->changeSelMode(),
                          startPos.line,
                          endPos.line);
-            if (joinedLines)
-                emit linesSplit(startPos.line, endPos.line);
+            if (joinedLines) {
+                mPendingLinesSplitLine = startPos.line;
+                mPendingLinesSplitNewLine = endPos.line;
+            }
             if (item->changeReason() == ChangeReason::DeleteChar)
                 setCaretPos(item->changeStartPos());
             else
@@ -7059,9 +7080,8 @@ void QSynEdit::properInsertLine(int line, const QString &lineText, bool parseToE
 
 void QSynEdit::insertLineWithoutReporting(int line, const QString &lineText, bool parseToEnd)
 {
-    mSuppressLineSignals++;
+    mSuppressNextInsertSignal = true;
     mDocument->insertLine(line, lineText, parseToEnd);
-    mSuppressLineSignals--;
 }
 
 void QSynEdit::properDeleteLines(int line, int count, bool parseToEnd)
@@ -7075,9 +7095,8 @@ void QSynEdit::deleteLinesWithoutReporting(int line, int count, bool parseToEnd)
 {
     if (count<=0)
         return;
-    mSuppressLineSignals++;
+    mSuppressNextDeleteSignal = true;
     mDocument->deleteLines(line, count, parseToEnd);
-    mSuppressLineSignals--;
 }
 
 void QSynEdit::properInsertLines(int line, int count, bool parseToEnd)
@@ -8534,7 +8553,9 @@ void QSynEdit::onDocumentContentChanged(const DocumentChangeSet &changes, bool f
                         mRowIndex.setSegCount(i, it->segmentStartChars.count());
                 }
             }
-            if (mSuppressLineSignals==0)
+            if (mSuppressNextInsertSignal)
+                mSuppressNextInsertSignal = false;
+            else
                 emit linesInserted(change.line, change.count);
             scrollbarChanged = true;
             if (invalidateFrom < 0 || change.line < invalidateFrom)
@@ -8543,7 +8564,9 @@ void QSynEdit::onDocumentContentChanged(const DocumentChangeSet &changes, bool f
         case DocumentChangeKind::Delete:
             processFoldsOnLinesDeleted(change.line, change.count);
             mRowIndex.eraseLines(change.line, change.count);
-            if (mSuppressLineSignals==0)
+            if (mSuppressNextDeleteSignal)
+                mSuppressNextDeleteSignal = false;
+            else
                 emit linesDeleted(change.line, change.count);
             scrollbarChanged = true;
             if (invalidateFrom < 0 || change.line < invalidateFrom)
