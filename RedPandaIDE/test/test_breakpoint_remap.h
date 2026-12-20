@@ -62,6 +62,7 @@ private slots:
     void test_editor_reformatKeepsBreakpointAndBookmark();
     void test_editor_realFormattersKeepBreakpointAndBookmark();
     void test_renameUpdatesBothModels();
+    void test_breakpointEnabledColumnAndModelState();
 };
 
 #endif // TEST_BREAKPOINT_REMAP_H

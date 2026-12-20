@@ -1144,6 +1144,9 @@ void GDBMIDebuggerClient::addBreakpoint(PBreakpoint breakpoint)
         if (!breakpoint->condition.isEmpty()) {
             condition = QString(" -c \"%1\"").arg(breakpoint->condition);
         }
+        if (!breakpoint->enabled && clientType()!=DebuggerType::LLDB_MI) {
+            condition += " -d";
+        }
         QString filename = breakpoint->filename;
         filename.replace('\\','/');
         if (clientType()==DebuggerType::LLDB_MI) {
@@ -1182,6 +1185,19 @@ void GDBMIDebuggerClient::setBreakpointCondition(PBreakpoint breakpoint)
         postCommand("-break-condition",
                     QString("%1 %2").arg(breakpoint->number).arg(condition));
     }
+}
+
+void GDBMIDebuggerClient::setBreakpointEnabled(PBreakpoint breakpoint)
+{
+    if (!breakpoint)
+        return;
+    // GDB numbers a breakpoint when it answers -break-insert.  A toggle before
+    // that answer arrives cannot be addressed yet; the model remembers the
+    // state and the next add uses -d for an initially disabled breakpoint.
+    if (breakpoint->number<0)
+        return;
+    postCommand(breakpoint->enabled ? "-break-enable" : "-break-disable",
+                QString("%1").arg(breakpoint->number));
 }
 
 void GDBMIDebuggerClient::addWatch(const QString &expression)

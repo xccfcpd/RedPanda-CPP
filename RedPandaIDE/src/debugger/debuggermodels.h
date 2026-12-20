@@ -152,6 +152,8 @@ public:
     int columnCount(const QModelIndex &parent) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
+    Qt::ItemFlags flags(const QModelIndex &index) const override;
+    bool setData(const QModelIndex &index, const QVariant &value, int role) override;
     void addBreakpoint(PBreakpoint p, bool forProject);
     void clear(bool forProject);
     void removeBreakpoint(int index, bool forProject);
@@ -176,6 +178,7 @@ public:
     // their anchors.  Called when an editor shows the file.
     void snapBreakpointsToCode(const QString& filename, const QStringList& content, bool forProject);
     PBreakpoint setBreakPointCondition(int index, const QString& condition, bool forProject);
+    PBreakpoint setBreakpointEnabled(int index, bool enabled, bool forProject);
     const QList<PBreakpoint>& breakpoints(bool forProject) const {
         return forProject?mProjectBreakpoints:mBreakpoints;
     }

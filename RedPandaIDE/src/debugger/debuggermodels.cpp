@@ -75,7 +75,7 @@ int BreakpointModel::rowCount(const QModelIndex &) const
 
 int BreakpointModel::columnCount(const QModelIndex &) const
 {
-    return 3;
+    return 4;
 }
 
 QVariant BreakpointModel::data(const QModelIndex &index, int role) const
@@ -102,9 +102,15 @@ QVariant BreakpointModel::data(const QModelIndex &index, int role) const
                 return "";
         case 2:
             return breakpoint->condition;
+        case 3:
+            return QString();
         default:
             return QVariant();
         }
+    case Qt::CheckStateRole:
+        if (index.column()==3)
+            return breakpoint->enabled ? Qt::Checked : Qt::Unchecked;
+        return QVariant();
     case Qt::ToolTipRole:
         switch (index.column()) {
         case 0:
@@ -116,6 +122,8 @@ QVariant BreakpointModel::data(const QModelIndex &index, int role) const
                 return "";
         case 2:
             return breakpoint->condition;
+        case 3:
+            return tr("Enable or disable this breakpoint");
         default:
             return QVariant();
         }
@@ -134,9 +142,29 @@ QVariant BreakpointModel::headerData(int section, Qt::Orientation orientation, i
             return tr("Line");
         case 2:
             return tr("Condition");
+        case 3:
+            return tr("Enabled");
         }
     }
     return QVariant();
+}
+
+Qt::ItemFlags BreakpointModel::flags(const QModelIndex &index) const
+{
+    Qt::ItemFlags result = QAbstractTableModel::flags(index);
+    if (index.isValid() && index.column()==3)
+        result |= Qt::ItemIsUserCheckable;
+    return result;
+}
+
+bool BreakpointModel::setData(const QModelIndex &index, const QVariant &value, int role)
+{
+    if (!index.isValid() || index.column()!=3 || role!=Qt::CheckStateRole)
+        return false;
+    if (index.row()<0 || index.row()>=breakpoints(mIsForProject).count())
+        return false;
+    setBreakpointEnabled(index.row(), value.toInt()==Qt::Checked, mIsForProject);
+    return true;
 }
 
 void BreakpointModel::addBreakpoint(PBreakpoint p, bool forProject)
@@ -356,6 +384,21 @@ PBreakpoint BreakpointModel::setBreakPointCondition(int index, const QString &co
     breakpoint->condition = condition;
     if (forProject==mIsForProject)
         emit dataChanged(createIndex(index,0),createIndex(index,2));
+    return breakpoint;
+}
+
+PBreakpoint BreakpointModel::setBreakpointEnabled(int index, bool enabled, bool forProject)
+{
+    if (index<0 || index>=breakpoints(forProject).count())
+        return PBreakpoint();
+    PBreakpoint breakpoint = breakpoints(forProject)[index];
+    if (!breakpoint)
+        return breakpoint;
+    if (breakpoint->enabled != enabled) {
+        breakpoint->enabled = enabled;
+        if (forProject==mIsForProject)
+            emit dataChanged(createIndex(index,3),createIndex(index,3));
+    }
     return breakpoint;
 }
 

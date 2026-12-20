@@ -515,6 +515,14 @@ void Debugger::setBreakPointCondition(int index, const QString &condition, bool 
         mClient->setBreakpointCondition(breakpoint);
 }
 
+void Debugger::setBreakPointEnabled(int index, bool enabled, bool forProject)
+{
+    QMutexLocker locker{&mClientMutex};
+    PBreakpoint breakpoint=mBreakpointModel->setBreakpointEnabled(index,enabled,forProject);
+    if (mClient && breakpoint)
+        mClient->setBreakpointEnabled(breakpoint);
+}
+
 // Lines of a source file, decoded with the same encoding detection as the
 // editor. Returns false when the file can't be read as text.
 static bool readSourceFileContent(const QString& filename, QStringList& content)
@@ -1434,4 +1442,3 @@ void DebugTarget::run()
         emit processFailed(process.error());
     }
 }
-

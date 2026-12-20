@@ -1343,6 +1343,32 @@ void TestBreakpointRemap::test_renameUpdatesBothModels()
     QCOMPARE(model.breakpoints(true)[0]->filename, newName);
 }
 
+// The breakpoint table exposes the persisted enabled flag as a checkable column.
+// Editing it must update the same object the debugger client receives.
+void TestBreakpointRemap::test_breakpointEnabledColumnAndModelState()
+{
+    const QString filename = QStringLiteral("enabled.cpp");
+    QStringList content({QStringLiteral("a;"), QStringLiteral("b;")});
+    BreakpointModel model;
+    PBreakpoint bp = addBreakpoint(model, filename, content, 1);
+    QCOMPARE(model.columnCount(QModelIndex()), 4);
+    QModelIndex enabledIndex = model.index(0, 3, QModelIndex());
+    QCOMPARE(model.data(enabledIndex, Qt::CheckStateRole).toInt(),
+             static_cast<int>(Qt::Checked));
+    QVERIFY(model.flags(enabledIndex).testFlag(Qt::ItemIsUserCheckable));
+    QVERIFY(model.setData(enabledIndex, Qt::Unchecked, Qt::CheckStateRole));
+    QCOMPARE(bp->enabled, false);
+    QCOMPARE(model.data(enabledIndex, Qt::CheckStateRole).toInt(),
+             static_cast<int>(Qt::Unchecked));
+    QVERIFY(model.setData(enabledIndex, Qt::Checked, Qt::CheckStateRole));
+    QCOMPARE(bp->enabled, true);
+    QVERIFY(!model.setData(model.index(0, 2, QModelIndex()),
+                           Qt::Checked, Qt::CheckStateRole));
+    QVERIFY(!model.setData(QModelIndex(), Qt::Checked, Qt::CheckStateRole));
+    QVERIFY(!model.setData(model.index(100, 3, QModelIndex()),
+                           Qt::Checked, Qt::CheckStateRole));
+}
+
 // A formatter can join the continuation lines of a split statement.  The
 // breakpoints of two continuation lines must not both be re-anchored to the
 // joined line, or undoing the format loses one of them (the gutter only draws

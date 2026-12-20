@@ -72,6 +72,7 @@ public:
     void removeBreakpoint(PBreakpoint breakpoint) override;
     void addWatchpoint(const QString& watchExp) override;
     void setBreakpointCondition(PBreakpoint breakpoint) override;
+    void setBreakpointEnabled(PBreakpoint breakpoint) override;
 
     void addWatch(const QString& expression) override;
     void removeWatch(PWatchVar watchVar) override;

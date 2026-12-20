@@ -106,6 +106,7 @@ public:
     void removeBreakpoint(int index, bool forProject);
     PBreakpoint breakpointAt(int line, const QString &filename, int *index, bool forProject);
     void setBreakPointCondition(int index, const QString& condition, bool forProject);
+    void setBreakPointEnabled(int index, bool enabled, bool forProject);
     void sendAllBreakpointsToDebugger();
     // Puts the breakpoints of the files that are not open in an editor back on the
     // code they were set on, reading those files from the disk. The breakpoints of
@@ -322,6 +323,7 @@ public:
     virtual void removeBreakpoint(PBreakpoint breakpoint) = 0;
     virtual void addWatchpoint(const QString& watchExp) = 0;
     virtual void setBreakpointCondition(PBreakpoint breakpoint) = 0;
+    virtual void setBreakpointEnabled(PBreakpoint breakpoint) = 0;
 
     virtual void addWatch(const QString& expression) = 0;
     virtual void removeWatch(PWatchVar watchVar) = 0;
