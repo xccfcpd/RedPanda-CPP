@@ -1351,17 +1351,24 @@ void TestBreakpointRemap::test_breakpointEnabledColumnAndModelState()
     QStringList content({QStringLiteral("a;"), QStringLiteral("b;")});
     BreakpointModel model;
     PBreakpoint bp = addBreakpoint(model, filename, content, 1);
+    QSignalSpy enabledSpy(&model, &BreakpointModel::breakpointEnabledEdited);
     QCOMPARE(model.columnCount(QModelIndex()), 4);
     QModelIndex enabledIndex = model.index(0, 3, QModelIndex());
     QCOMPARE(model.data(enabledIndex, Qt::CheckStateRole).toInt(),
              static_cast<int>(Qt::Checked));
     QVERIFY(model.flags(enabledIndex).testFlag(Qt::ItemIsUserCheckable));
     QVERIFY(model.setData(enabledIndex, Qt::Unchecked, Qt::CheckStateRole));
+    QCOMPARE(enabledSpy.count(), 1);
+    QCOMPARE(enabledSpy.last().at(0).toInt(), 0);
+    QCOMPARE(enabledSpy.last().at(1).toBool(), false);
     QCOMPARE(bp->enabled, false);
     QCOMPARE(model.data(enabledIndex, Qt::CheckStateRole).toInt(),
              static_cast<int>(Qt::Unchecked));
     QVERIFY(model.setData(enabledIndex, Qt::Checked, Qt::CheckStateRole));
+    QCOMPARE(enabledSpy.count(), 2);
     QCOMPARE(bp->enabled, true);
+    QVERIFY(model.setData(enabledIndex, Qt::Checked, Qt::CheckStateRole));
+    QCOMPARE(enabledSpy.count(), 2);
     QVERIFY(!model.setData(model.index(0, 2, QModelIndex()),
                            Qt::Checked, Qt::CheckStateRole));
     QVERIFY(!model.setData(QModelIndex(), Qt::Checked, Qt::CheckStateRole));

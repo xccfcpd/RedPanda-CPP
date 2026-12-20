@@ -187,6 +187,7 @@ public:
 
 signals:
     void breakpointConditionEdited(int index, bool forProject);
+    void breakpointEnabledEdited(int index, bool forProject);
 
 public slots:
     void updateBreakpointNumber(const QString& filename, int line, int number, const QString& condition = QString());

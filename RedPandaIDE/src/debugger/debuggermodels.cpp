@@ -174,7 +174,11 @@ bool BreakpointModel::setData(const QModelIndex &index, const QVariant &value, i
     }
     if (index.column()!=3 || role!=Qt::CheckStateRole)
         return false;
-    setBreakpointEnabled(index.row(), value.toInt()==Qt::Checked, mIsForProject);
+    const bool wasEnabled = breakpoints(mIsForProject)[index.row()]->enabled;
+    const bool enabled = value.toInt()==Qt::Checked;
+    setBreakpointEnabled(index.row(), enabled, mIsForProject);
+    if (wasEnabled != enabled)
+        emit breakpointEnabledEdited(index.row(), mIsForProject);
     return true;
 }
 
