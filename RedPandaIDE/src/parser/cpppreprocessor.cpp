@@ -665,7 +665,10 @@ void CppPreprocessor::addDefineByParts(Session *session, const QString &fileName
         } else if (name == "__clang__") {
             mCompilerType = CppCompilerType::Clang;
         }
-    } else {
+    } else if (session) {
+        // Only hard-coded defines may be added without an active parse session.
+        // Guard the nullable parameter here as well instead of relying on every
+        // caller to keep hardCoded == true whenever session == nullptr.
         PReplayOccurrence occurrence = replayOccurrenceForFile(*session);
         if (occurrence) {
             occurrence->defines()->insert(define->name,define);
@@ -1737,4 +1740,3 @@ QVector<PpToken> CppPreprocessor::expandConditionTokens(const Session &session, 
     }
     return expander.expandTokens(inputTokens);
 }
-
