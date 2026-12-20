@@ -9,6 +9,10 @@
 MainWindow *pMainWindow = nullptr;
 
 const QMetaObject Debugger::staticMetaObject = QMetaObject{};
+// Debug builds resolve these metaobjects for the function-pointer connections
+// installed by EditorManager; the real classes are not part of test-editor.
+const QMetaObject TodoParser::staticMetaObject = QMetaObject{};
+const QMetaObject MainWindow::staticMetaObject = QMetaObject{};
 
 void Debugger::addBreakpoint(int, const QString &, bool, const QString &) {}
 void Debugger::removeBreakpoint(int, const QString &, bool) {}

@@ -22,6 +22,9 @@
 #include "test_todoparser.h"
 
 MainWindow *pMainWindow = nullptr;
+// The real MainWindow is not part of this test executable; Debug builds need
+// the metaobject for the function-pointer connections it receives in stubs.
+const QMetaObject MainWindow::staticMetaObject = QMetaObject{};
 
 int main(int argc, char *argv[])
 {
