@@ -607,6 +607,15 @@ public:
 
     bool canUndo() const;
     bool canRedo() const;
+    // Number of real text undo items, without the GroupBreak sentinels.  The
+    // application uses it to order its own undoable actions (breakpoint toggles)
+    // together with the text history.
+    int undoStackDepth() const;
+    // Prevent later text edits from coalescing with the text edited before a
+    // non-text undoable action.
+    void breakUndoGroup();
+    // A new non-text undoable action invalidates the text redo stack.
+    void clearRedoHistory();
 
     int textHeight() const;
 

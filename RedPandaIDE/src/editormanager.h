@@ -88,6 +88,10 @@ public:
         PBreakpoint breakpoint;
         QList<PBreakpoint> breakpoints;
         bool forProject = false;
+        // Depth of the editor's text undo stack when the toggle happened.
+        // Together with a GroupBreak inserted at the same point this gives the
+        // breakpoint toggles and text edits one chronological undo/redo order.
+        int undoDepthAtCreation = 0;
     };
     QHash<const Editor*, QList<BreakpointHistoryAction>> mBreakpointUndo;
     QHash<const Editor*, QList<BreakpointHistoryAction>> mBreakpointRedo;

@@ -739,6 +739,27 @@ bool QSynEdit::canRedo() const
     return !mReadOnly && mRedoList->canRedo();
 }
 
+int QSynEdit::undoStackDepth() const
+{
+    int depth = 0;
+    for (int i=0; i<mUndoList->itemCount(); i++) {
+        PUndoItem item = mUndoList->itemAt(i);
+        if (item && item->changeReason()!=ChangeReason::GroupBreak)
+            depth++;
+    }
+    return depth;
+}
+
+void QSynEdit::breakUndoGroup()
+{
+    addGroupUndoBreak();
+}
+
+void QSynEdit::clearRedoHistory()
+{
+    mRedoList->clear();
+}
+
 int QSynEdit::maxScrollWidth() const
 {
     if (mOptions.testFlag(EditorOption::WordWrap))

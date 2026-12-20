@@ -4866,18 +4866,13 @@ void Editor::setBreakpointHistoryFuncs(const BreakpointHistoryFunc &undoFunc,
 
 bool Editor::canUndoBreakpoint() const
 {
-    return mLastActionWasBreakpoint && mBreakpointCanUndoFunc
+    return mBreakpointCanUndoFunc
             && mBreakpointCanUndoFunc(this);
 }
 
 bool Editor::canRedoBreakpoint() const
 {
-    // After undoBreakpointAction() has moved the toggle to the redo history,
-    // mLastUndoWasBreakpoint is the state that advertises it.  In particular
-    // the action must be enabled when updateEditorActions() runs from inside
-    // the undo callback, before doUndo() returns to its caller.
-    return (mLastActionWasBreakpoint || mLastUndoWasBreakpoint)
-            && mBreakpointCanRedoFunc
+    return mBreakpointCanRedoFunc
             && mBreakpointCanRedoFunc(this);
 }
 
@@ -5864,23 +5859,17 @@ void Editor::runWholeContentChange(const std::function<void()> &action)
 
 void Editor::doUndo()
 {
-    // A gutter breakpoint toggle is not a QSynEdit text change: route Ctrl+Z to the
-    // application-level breakpoint history while it is the last user action. If the
-    // history has nothing left, fall through to the text undo: otherwise the first
-    // Ctrl+Z would silently do nothing while the menu stays enabled by the text
-    // stack.
-    if (mLastActionWasBreakpoint) {
-        // Undoing the toggle makes the toggle no longer the last action: the next
-        // Ctrl+Z must undo the text again, not an older breakpoint toggle.
+    // Breakpoint toggles and text edits share one chronological undo order.
+    // The history callback checks the text undo depth recorded with the newest
+    // breakpoint action against the current text undo depth, so this is true
+    // only when the next action to undo really is a breakpoint toggle.  If it
+    // is not, fall through to the text undo stack (which may hold an edit that
+    // happened after an older breakpoint toggle).
+    if (mBreakpointUndoFunc && canUndoBreakpoint()
+            && mBreakpointUndoFunc(this)) {
         mLastActionWasBreakpoint = false;
-        // The undo callback refreshes the actions before it returns.  Publish the
-        // redoable state first, otherwise the Redo action is still disabled when
-        // the callback refreshes it and Ctrl+Y can never redo the toggle.
         mLastUndoWasBreakpoint = true;
-        if (mBreakpointUndoFunc && mBreakpointUndoFunc(this)) {
-            return;
-        }
-        mLastUndoWasBreakpoint = false;
+        return;
     }
     mLastUndoWasBreakpoint = false;
     // Tell the models that this is an undo, including the ordinary line-by-line
@@ -5907,25 +5896,16 @@ void Editor::doUndo()
 
 void Editor::doRedo()
 {
-    // see doUndo()
-    if (mLastUndoWasBreakpoint) {
-        // Right after undoing a toggle, Ctrl+Y redoes that toggle.
-        mLastUndoWasBreakpoint = false;
-        // After a successful redo the toggle is the last action again, so the
-        // next Ctrl+Z can undo it and the next Ctrl+Y falls back to the text
-        // redo stack when no breakpoint redo is left.
+    // see doUndo(): compare the boundary recorded with the newest breakpoint
+    // redo action with the current text undo depth.
+    if (mBreakpointRedoFunc && canRedoBreakpoint()
+            && mBreakpointRedoFunc(this)) {
         mLastActionWasBreakpoint = true;
-        if (mBreakpointRedoFunc && mBreakpointRedoFunc(this))
-            return;
-        mLastActionWasBreakpoint = false;
+        mLastUndoWasBreakpoint = false;
+        return;
     }
-    if (mLastActionWasBreakpoint) {
-        // Redoing the toggle makes it the last action again only for this step; a
-        // following Ctrl+Y must redo the text, like Ctrl+Z after an undo.
-        mLastActionWasBreakpoint = false;
-        if (mBreakpointRedoFunc && mBreakpointRedoFunc(this))
-            return;
-    }
+    mLastActionWasBreakpoint = false;
+    mLastUndoWasBreakpoint = false;
     mUndoingOrRedoing = true;
     auto redoGuard = finally([this]{ mUndoingOrRedoing = false; });
     if (nextRedoIsWholeContent())

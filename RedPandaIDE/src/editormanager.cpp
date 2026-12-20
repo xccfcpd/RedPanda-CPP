@@ -108,6 +108,14 @@ Editor* EditorManager::newEditor(const QString& filename, const QByteArray& enco
             return;
         pMainWindow->project()->model()->refreshIcon(e->filename());
     });
+    // A new text edit clears the text redo stack inside QSynEdit.  It must also
+    // clear breakpoint toggles that were waiting to be redone, otherwise Ctrl+Y
+    // would resurrect a toggle that is no longer the next action in the combined
+    // chronology.  Undo/redo of text is not a new action and must keep them.
+    connect(e, &QSynedit::QSynEdit::changed, this, [this, e] {
+        if (!e->isUndoingOrRedoing())
+            mBreakpointRedo.remove(e);
+    });
     // The whole content of an editor can be replaced at once (a file reloaded
     // from the disk, a reformat, the output of a tool): its breakpoints are then
     // re-anchored on the code they were set on and its bookmarks follow their
@@ -486,8 +494,12 @@ void EditorManager::onBreakpointsCleared(const Editor *e)
     }
     if (!cleared.isEmpty() && !mRestoringBreakpointAction) {
         QList<BreakpointHistoryAction>& undo = mBreakpointUndo[e];
-        undo.append(BreakpointHistoryAction{BreakpointHistoryAction::ClearedAll,
-                                            PBreakpoint(), cleared, forProject});
+        BreakpointHistoryAction action{BreakpointHistoryAction::ClearedAll,
+                                       PBreakpoint(), cleared, forProject};
+        action.undoDepthAtCreation = const_cast<Editor*>(e)->undoStackDepth();
+        const_cast<Editor*>(e)->breakUndoGroup();
+        const_cast<Editor*>(e)->clearRedoHistory();
+        undo.append(action);
         if (undo.size()>100)
             undo.removeFirst();
         mBreakpointRedo[e].clear();
@@ -583,9 +595,15 @@ void EditorManager::recordBreakpointAction(const Editor *e, bool added,
         return;
     mLastBreakpointActionWasUnbound = (e==nullptr);
     QList<BreakpointHistoryAction>& undo = mBreakpointUndo[e];
-    undo.append(BreakpointHistoryAction{added ? BreakpointHistoryAction::Added
-                                                 : BreakpointHistoryAction::Removed,
-                                         breakpoint, {}, forProject});
+    BreakpointHistoryAction action{added ? BreakpointHistoryAction::Added
+                                        : BreakpointHistoryAction::Removed,
+                                   breakpoint, {}, forProject};
+    if (e) {
+        action.undoDepthAtCreation = e->undoStackDepth();
+        const_cast<Editor*>(e)->breakUndoGroup();
+        const_cast<Editor*>(e)->clearRedoHistory();
+    }
+    undo.append(action);
     // Keep the history bounded like the text undo stack.
     if (undo.size()>100)
         undo.removeFirst();
@@ -595,13 +613,21 @@ void EditorManager::recordBreakpointAction(const Editor *e, bool added,
 bool EditorManager::canUndoBreakpointAction(const Editor* e) const
 {
     auto it=mBreakpointUndo.constFind(e);
-    return it!=mBreakpointUndo.constEnd() && !it.value().isEmpty();
+    if (it==mBreakpointUndo.constEnd() || it.value().isEmpty())
+        return false;
+    if (!e)
+        return true;
+    return it.value().last().undoDepthAtCreation >= e->undoStackDepth();
 }
 
 bool EditorManager::canRedoBreakpointAction(const Editor* e) const
 {
     auto it=mBreakpointRedo.constFind(e);
-    return it!=mBreakpointRedo.constEnd() && !it.value().isEmpty();
+    if (it==mBreakpointRedo.constEnd() || it.value().isEmpty())
+        return false;
+    if (!e)
+        return true;
+    return it.value().last().undoDepthAtCreation <= e->undoStackDepth();
 }
 
 bool EditorManager::undoBreakpointAction(Editor* e)
