@@ -2,6 +2,7 @@
 #include <qt_utils/utils.h>
 #include "test_cppsyntaxer.h"
 #include "test_utils.h"
+#include "qsynedit/syntaxer/lua.h"
 
 using QSynedit::CppSyntaxer;
 TestCppSyntaxer::TestCppSyntaxer(QObject *parent) : QObject(parent)
@@ -115,7 +116,21 @@ void TestCppSyntaxer::test_float_literal1()
     QCOMPARE(filterTokens(tokenInfos, mSyntaxer.hexAttribute()),
              QStringList({
                              "0x1e5"
-                         }));
+             }));
+}
+
+void TestCppSyntaxer::test_lua_exponent_requires_digit_before_e()
+{
+    QSynedit::LuaSyntaxer validSyntaxer;
+    const TokenInfoList valid = parseLine(&validSyntaxer, "return 1.2e+3");
+    QCOMPARE(filterTokens(QList<TokenInfoList>{valid}, validSyntaxer.floatAttribute()),
+             QStringList({"1.2e+3"}));
+
+    // 'f' is not a digit: seeing 'e' after it must not start an exponent.
+    QSynedit::LuaSyntaxer invalidSyntaxer;
+    const TokenInfoList invalid = parseLine(&invalidSyntaxer, "return 1fe2");
+    QVERIFY(filterTokens(QList<TokenInfoList>{invalid}, invalidSyntaxer.floatAttribute()).isEmpty());
+    QVERIFY(!filterTokens(QList<TokenInfoList>{invalid}, invalidSyntaxer.invalidAttribute()).isEmpty());
 }
 
 void TestCppSyntaxer::test_string_literal1()

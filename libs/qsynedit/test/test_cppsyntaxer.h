@@ -15,6 +15,7 @@ private slots:
     void test_integer_literal3();
 
     void test_float_literal1();
+    void test_lua_exponent_requires_digit_before_e();
 
     void test_string_literal1();
     void test_string_literal2();

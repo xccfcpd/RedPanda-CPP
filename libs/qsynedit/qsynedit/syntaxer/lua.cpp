@@ -450,7 +450,7 @@ void LuaSyntaxer::numberProc()
         case 'e':
         case 'E':
             if (mTokenId!=TokenId::Hex) {
-                if (mRun-1>=0 && (mLine[mRun-1]>='0' || mLine[mRun-1]<='9') ) {//exponent
+                if (mRun-1>=0 && (mLine[mRun-1]>='0' && mLine[mRun-1]<='9') ) {//exponent
                     for (int i=idx1;i<mRun;i++) {
                         if (mLine[i] == 'e' || mLine[i]=='E') { // too many exponents
                             mRun+=1;
