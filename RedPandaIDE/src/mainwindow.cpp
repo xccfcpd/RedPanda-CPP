@@ -6207,8 +6207,15 @@ void MainWindow::onFileChanged(const QString &path)
     if (e) {
         if (fileExists(path)) {
             mEditorManager->activeEditor(e,true);
-            if (QMessageBox::question(this,tr("File Changed"),
-                                      tr("File '%1' was changed.").arg(path)+"<BR /><BR />" + tr("Reload its content from disk?"),
+            QString reloadMessage = tr("File '%1' was changed.").arg(path)+"<BR /><BR />" + tr("Reload its content from disk?");
+            if (e->modified()) {
+                // Reuse the existing Editor context so the warning is covered
+                // by the translations already shipped for that confirmation.
+                reloadMessage += "<BR /><BR />"
+                        + Editor::tr("The editing file will be reloaded. <br />All unsaved modifications will be lost. <br />Are you sure to continue?");
+            }
+            if (QMessageBox::question(this, e->modified() ? Editor::tr("Confirm Reload File") : tr("File Changed"),
+                                      reloadMessage,
                                       QMessageBox::Yes|QMessageBox::No,
                                       QMessageBox::No) == QMessageBox::Yes) {
                 try {
