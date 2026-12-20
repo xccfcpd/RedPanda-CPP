@@ -3369,6 +3369,8 @@ void MainWindow::createCustomActions()
     mBreakpointViewRemoveAction = createAction(
                 tr("Remove Breakpoint"),
                 ui->tblBreakpoints);
+    mBreakpointViewRemoveAction->setShortcut(QKeySequence(Qt::Key_Delete));
+    mBreakpointViewRemoveAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     connect(mBreakpointViewRemoveAction,&QAction::triggered,
             this, &MainWindow::onBreakpointRemove);
     mAddBreakpointAction = createAction(tr("Add Breakpoint..."), this);
