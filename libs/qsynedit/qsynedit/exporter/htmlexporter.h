@@ -35,6 +35,7 @@ protected:
     bool mCreateHTMLFragment;
 private:
     PaintHighlightToken mLastToken;
+    int mLineNumberWidth;
     QString attrToCSS(const PaintHighlightToken &token, const QString& uniqueAttrName);
     QString colorToHTML(const QColor &color) const;
     QString getStyleName(PSyntaxer syntaxer,
@@ -53,6 +54,7 @@ protected:
     void setTokenAttribute(const PaintHighlightToken &token) override;
 protected:
     QString getStartLineNumberString(int startLine, int endLine) override;
+    QString getLineNumberString(int line) override;
     QString getEndLineNumberString(int startLine, int endLine) override;
 private:
     QHash<QString,QString> mCssNames;
