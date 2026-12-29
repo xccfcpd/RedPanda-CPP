@@ -3054,6 +3054,15 @@ Editor::CompletionContext Editor::completionContextAt(const QSynedit::CharPos &p
                 break;
         }
         if (declarator) {
+            int parenDepth = 0;
+            for (int i = 0; i < current; ++i) {
+                if (tokens[i].text == "(")
+                    ++parenDepth;
+                else if (tokens[i].text == ")" && parenDepth > 0)
+                    --parenDepth;
+            }
+            if (parenDepth > 0)
+                return {CompletionContextKind::DeclaratorName, {}};
             PStatement scope = mParser->findScopeStatement(mFilename, pos.line, pos.ch);
             while (scope && scope->kind == StatementKind::Block)
                 scope = scope->parentScope.lock();

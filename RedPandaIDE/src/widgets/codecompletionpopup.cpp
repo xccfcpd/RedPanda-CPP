@@ -779,7 +779,7 @@ void CodeCompletionPopup::getCompletionFor(
                     return;
                 if (!isStatementIncluded(classTypeStatement))
                     return;
-                if ((classTypeStatement == scopeTypeStatement) || (ownerStatement.type.declaration.lock()->command == "this")) {
+                if ((classTypeStatement == scopeTypeStatement) || (classTypeStatement->command == "this")) {
                     //we can use all members
                     addChildren(classTypeStatement,fileName,-1);
                 } else { // we can only use members accessible from the current scope
@@ -912,7 +912,11 @@ void CodeCompletionPopup::getCompletionForFunctionWithoutDefinition(const QStrin
             EvalResult ownerStatement = mParser->evalExpression(fileName,
                                         ownerExpression,
                                         scope);
-            if(!ownerStatement.isValid() || !ownerStatement.type.declaration.lock()) {
+            if (!ownerStatement.isValid()) {
+                return;
+            }
+            PStatement ownerDeclaration = ownerStatement.type.declaration.lock();
+            if (!ownerDeclaration) {
                 return;
             }
             if (ownerStatement.kind==EvalStatementKind::Namespace) {
@@ -925,9 +929,9 @@ void CodeCompletionPopup::getCompletionForFunctionWithoutDefinition(const QStrin
                     }
                 }
                 return;
-            } else if (ownerStatement.type.declaration.lock()->kind == StatementKind::Class) {
+            } else if (ownerDeclaration->kind == StatementKind::Class) {
                 addKeyword("operator");
-                addFunctionWithoutDefinitionChildren(ownerStatement.type.declaration.lock(), fileName, line);
+                addFunctionWithoutDefinitionChildren(ownerDeclaration, fileName, line);
             }
         }
     }

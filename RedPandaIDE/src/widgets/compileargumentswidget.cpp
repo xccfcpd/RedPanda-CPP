@@ -46,17 +46,28 @@ QMap<QString, QString> CompileArgumentsWidget::arguments( bool includeUnset) con
     const QTabWidget* pTab = this;
     for (int i=0;i<pTab->count();i++) {
         QWidget* pWidget = pTab->widget(i);
+        if (pWidget == nullptr)
+            continue;
         QGridLayout* pLayout = static_cast<QGridLayout*>(pWidget->layout());
         if (pLayout != nullptr) {
+            auto widgetAt = [pLayout](int row, int column) -> QWidget* {
+                QLayoutItem* item = pLayout->itemAtPosition(row, column);
+                return item ? item->widget() : nullptr;
+            };
             for (int j=1;j<pLayout->rowCount()-1;j++) {
-                QString key = static_cast<QLabel *>(pLayout->itemAtPosition(j,0)->widget())->text();
+                QLabel* pKeyLabel = qobject_cast<QLabel*>(widgetAt(j,0));
+                if (!pKeyLabel)
+                    continue;
+                QString key = pKeyLabel->text();
                 PCompilerOption pOption = CompilerInfoManager::getCompilerOption(mCompilerType,key);
                 if (!pOption)
                     continue;
                 switch (pOption->type) {
                 case CompilerOptionType::Checkbox:
                 {
-                    QCheckBox* pCheckbox = static_cast<QCheckBox *>(pLayout->itemAtPosition(j,1)->widget());
+                    QCheckBox* pCheckbox = qobject_cast<QCheckBox*>(widgetAt(j,1));
+                    if (!pCheckbox)
+                        break;
                     if (pCheckbox->isChecked()) {
                         args.insert(key,COMPILER_OPTION_ON);
                     } else {
@@ -69,7 +80,9 @@ QMap<QString, QString> CompileArgumentsWidget::arguments( bool includeUnset) con
                     break;
                 case CompilerOptionType::Choice:
                 {
-                    QComboBox* pCombo = static_cast<QComboBox *>(pLayout->itemAtPosition(j,2)->widget());
+                    QComboBox* pCombo = qobject_cast<QComboBox*>(widgetAt(j,2));
+                    if (!pCombo)
+                        break;
                     if (!pCombo->currentData().toString().isEmpty()) {
                         args.insert(key,pCombo->currentData().toString());
                     } else {
@@ -82,7 +95,9 @@ QMap<QString, QString> CompileArgumentsWidget::arguments( bool includeUnset) con
                     break;
                 case CompilerOptionType::Input:
                 {
-                    QLineEdit* pText = static_cast<QLineEdit *>(pLayout->itemAtPosition(j,2)->widget());
+                    QLineEdit* pText = qobject_cast<QLineEdit*>(widgetAt(j,2));
+                    if (!pText)
+                        break;
                     QString t=pText->text().trimmed();
                     if (!t.isEmpty())
                         args.insert(key,t);
@@ -96,7 +111,9 @@ QMap<QString, QString> CompileArgumentsWidget::arguments( bool includeUnset) con
                     break;
                 case CompilerOptionType::Number:
                 {
-                    QSpinBox* pInput = static_cast<QSpinBox *>(pLayout->itemAtPosition(j,2)->widget());
+                    QSpinBox* pInput = qobject_cast<QSpinBox*>(widgetAt(j,2));
+                    if (!pInput)
+                        break;
                     int val=pInput->value();
                     if (val>=0)
                         args.insert(key,QString("%1").arg(val));
@@ -199,7 +216,11 @@ void CompileArgumentsWidget::resetUI(PCompilerSet pSet, const QMap<QString,QStri
     }
     for (int i=0;i<pTab->count();i++) {
         QWidget* pWidget = pTab->widget(i);
+        if (pWidget == nullptr)
+            continue;
         QGridLayout *pLayout = static_cast<QGridLayout*>(pWidget->layout());
+        if (pLayout == nullptr)
+            continue;
         int row = pLayout->rowCount();
         QSpacerItem* verticalSpacer = new QSpacerItem(10, 100, QSizePolicy::Minimum, QSizePolicy::Expanding);
         pLayout->addItem(verticalSpacer,row,0);

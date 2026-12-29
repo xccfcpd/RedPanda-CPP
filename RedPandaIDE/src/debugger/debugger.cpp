@@ -414,6 +414,8 @@ void Debugger::runClientCommand(const QString &command, const QString &params, D
             && mClient->clientType()!=DebuggerType::LLDB_MI)
         return;
     GDBMIDebuggerClient* gdbmiClient = dynamic_cast<GDBMIDebuggerClient*>(mClient);
+    if (!gdbmiClient)
+        return;
     gdbmiClient->postCommand(command, params, source);
 }
 

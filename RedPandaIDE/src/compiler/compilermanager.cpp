@@ -285,9 +285,12 @@ void CompilerManager::run(
 #ifdef Q_OS_WIN
         if (pSettings->executor().enableVirualTerminalSequence())
             execArgs << "--enable-virtual-terminal-sequence";
-        QString triplet = pSettings->compilerSets().defaultSet()->dumpMachine();
-        if (triplet.contains("-linux-"))
-            execArgs << "--run-in-wsl";
+        PCompilerSet compilerSet = pSettings->compilerSets().defaultSet();
+        if (compilerSet) {
+            QString triplet = compilerSet->dumpMachine();
+            if (triplet.contains("-linux-"))
+                execArgs << "--run-in-wsl";
+        }
         QString sharedMemoryId = QUuid::createUuid().toString();
 #else
         QString sharedMemoryId = "/r" + QUuid::createUuid().toString(QUuid::StringFormat::Id128);

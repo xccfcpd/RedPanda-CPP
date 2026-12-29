@@ -125,16 +125,47 @@ public:
     static const QSet<QString> StandardAttributes;
 
     bool isBlockCommentNotFinished(const PSyntaxState &state) const {
+        if (!state)
+            return false;
         return state->state == RangeState::rsAnsiCComment
                 || state->state == RangeState::rsDirectiveComment
                 || state->state == RangeState::rsDocstring;}
-    bool isRawStringStart(const PSyntaxState &state) const { return state->state == RangeState::rsRawStringStart || std::dynamic_pointer_cast<CppSyntaxState>(state)->tokenId== TokenId::RawStringStart; }
-    bool isRawStringNoEscape(const PSyntaxState &state) const { return state->state == RangeState::rsRawStringNotEscaping && !isRawStringStart(state); }
-    bool isRawStringEnd(const PSyntaxState &state) const { return std::dynamic_pointer_cast<CppSyntaxState>(state)->tokenId == TokenId::RawStringEnd; }
-    bool isCharNotFinished(const PSyntaxState &state) const { return state->state == RangeState::rsChar || state->state == RangeState::rsCharEscaping; }
-    bool isCharEscaping(const PSyntaxState &state) const { return state->state == RangeState::rsCharEscaping; }
-    bool isStringEscaping(const PSyntaxState &state) const { return state->state == RangeState::rsStringEscapeSeq; }
-    bool mergeWithNextLine(const PSyntaxState &state) const { return std::dynamic_pointer_cast<CppSyntaxState>(state)->mergeWithNextLine; }
+    bool isRawStringStart(const PSyntaxState &state) const {
+        if (!state)
+            return false;
+        if (state->state == RangeState::rsRawStringStart)
+            return true;
+        std::shared_ptr<CppSyntaxState> cppState = std::dynamic_pointer_cast<CppSyntaxState>(state);
+        return cppState && cppState->tokenId == TokenId::RawStringStart;
+    }
+    bool isRawStringNoEscape(const PSyntaxState &state) const {
+        if (!state)
+            return false;
+        return state->state == RangeState::rsRawStringNotEscaping && !isRawStringStart(state);
+    }
+    bool isRawStringEnd(const PSyntaxState &state) const {
+        if (!state)
+            return false;
+        std::shared_ptr<CppSyntaxState> cppState = std::dynamic_pointer_cast<CppSyntaxState>(state);
+        return cppState && cppState->tokenId == TokenId::RawStringEnd;
+    }
+    bool isCharNotFinished(const PSyntaxState &state) const {
+        if (!state)
+            return false;
+        return state->state == RangeState::rsChar || state->state == RangeState::rsCharEscaping;
+    }
+    bool isCharEscaping(const PSyntaxState &state) const {
+        return state && state->state == RangeState::rsCharEscaping;
+    }
+    bool isStringEscaping(const PSyntaxState &state) const {
+        return state && state->state == RangeState::rsStringEscapeSeq;
+    }
+    bool mergeWithNextLine(const PSyntaxState &state) const {
+        if (!state)
+            return false;
+        std::shared_ptr<CppSyntaxState> cppState = std::dynamic_pointer_cast<CppSyntaxState>(state);
+        return cppState && cppState->mergeWithNextLine;
+    }
 
     TokenId getTokenId() { return mTokenId; }
 private:

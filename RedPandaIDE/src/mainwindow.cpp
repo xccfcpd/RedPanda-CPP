@@ -3644,7 +3644,8 @@ void MainWindow::initToolButtons()
     mClassBrowserToolbar = new QWidget();
     {
         QVBoxLayout* layout = dynamic_cast<QVBoxLayout*>( ui->tabStructure->layout());
-        layout->insertWidget(0,mClassBrowserToolbar);
+        if (layout)
+            layout->insertWidget(0,mClassBrowserToolbar);
         QHBoxLayout* hlayout =  new QHBoxLayout();
         hlayout->setContentsMargins(2,2,2,2);
         mClassBrowserToolbar->setLayout(hlayout);
@@ -3667,6 +3668,8 @@ void MainWindow::initToolButtons()
     //toolbar for files view
     {
         QHBoxLayout* hlayout =  dynamic_cast<QHBoxLayout*>(ui->panelFiles->layout());
+        if (!hlayout)
+            return;
         QToolButton * toolButton;
         int size = calIconSize(
                     pSettings->environment().interfaceFont(),
@@ -6878,7 +6881,8 @@ void MainWindow::onCompileFinished(QString filename, bool isCheckSyntax)
 
 
     if (isCheckSyntax) {
-        if (!CompilerInfoManager::supportSyntaxCheck(pSettings->compilerSets().defaultSet()->compilerType())) {
+        PCompilerSet compilerSet = pSettings->compilerSets().defaultSet();
+        if (!compilerSet || !CompilerInfoManager::supportSyntaxCheck(compilerSet->compilerType())) {
             QDir dir(extractFileDir(filename));
 #ifdef Q_OS_WIN
             QFile::remove(dir.absoluteFilePath("a.exe"));
