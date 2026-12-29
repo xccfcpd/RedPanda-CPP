@@ -97,16 +97,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # "macOS 14" was removed: GitHub retired the macos-14 runner
-        # configuration ("macos-14-arm64-us-default" is no longer supported).
-        # macOS 15 and 26 cover both architectures.
-        os: [Linux, "macOS 26", "macOS 15"]
+        os: [Linux, "macOS 26", "macOS 15", "macOS 14"]
         arch: [x86_64, arm64]
         include:
           - { os: Linux, arch: x86_64, runner: ubuntu-24.04 }
           - { os: Linux, arch: arm64, runner: ubuntu-24.04-arm }
           - { os: "macOS 26", arch: arm64, runner: macos-26 }
           - { os: "macOS 15", arch: arm64, runner: macos-15 }
+          - { os: "macOS 14", arch: arm64, runner: macos-14 }
+        exclude:
+          - { os: "macOS 14", arch: x86_64 }  # no standard runner
+          - { os: "macOS 26", arch: x86_64 }  # upstream no Intel macOS bottles
+          - { os: "macOS 15", arch: x86_64 }  # upstream no Intel macOS bottles
     runs-on: ${{ matrix.runner }}
 
     steps:
@@ -197,8 +199,6 @@ jobs:
 
   msys2:
     name: MSYS2
-    # MINGW64 was dropped: its packaging environment (exit code 8) fails on
-    # every commit, including ones before any project-tree work.
     strategy:
       fail-fast: false
       matrix:
