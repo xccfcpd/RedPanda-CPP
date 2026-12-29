@@ -58,6 +58,7 @@ private slots:
     void test_code_completion_macros();
     void test_code_completion_normal_includes_macros();
     void test_code_completion_keywords_only();
+    void test_code_completion_skips_snippets_without_prefix();
     void test_code_completion_operator_overloads_are_excluded();
     void test_class_browser_reopened_namespace_single_node();
     void test_class_browser_current_file_limits_reopened_namespace();
@@ -70,8 +71,12 @@ private slots:
     void test_class_browser_does_not_own_parser();
     void test_class_browser_anonymous_typedef_type();
     void test_class_browser_anonymous_type_sorting();
+    void test_class_browser_sort_key_priority();
+    void test_class_browser_sort_uses_current_file_positions();
     void test_class_browser_macros_sort_first();
     void test_anonymous_type_lookup_completion_and_eval();
+    void test_elaborated_struct_member_completion();
+    void test_named_struct_typedef_lookup_completion_and_class_browser();
     void test_unscoped_enum_completion_and_class_browser();
     void test_goto_class_declaration_and_definition();
     void test_goto_constructor_declaration_and_definition();
@@ -82,6 +87,9 @@ private slots:
     void test_function_tip_filters_and_ranks_overloads();
     void test_function_tip_const_noarg_function();
     void test_function_tip_escapes_cpp_types();
+    void test_function_tip_function_pointer_and_typedef();
+    void test_completion_match_sort_and_ranges();
+    void test_completion_usage_sorting_uses_persistent_counts();
     void test_rename_class_and_constructor();
     void test_rename_from_constructor();
     void test_format_specifier_color_scheme_fallback();

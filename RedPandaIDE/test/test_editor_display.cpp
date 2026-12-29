@@ -184,8 +184,8 @@ void TestEditorDisplay::test_dnd_undo_restores_caret()
     }
     QVERIFY(beginLine >= 0);
     int endLine = beginLine + 2;
-    QSynedit::CharPos begin{mEditor->lineText(beginLine).indexOf("disconnect"), beginLine};
-    QSynedit::CharPos end{mEditor->lineText(endLine).indexOf('}') + 1, endLine};
+    QSynedit::CharPos begin{(int)mEditor->lineText(beginLine).indexOf("disconnect"), beginLine};
+    QSynedit::CharPos end{(int)mEditor->lineText(endLine).indexOf('}') + 1, endLine};
     auto dragAndUndo = [&](int targetLine, int targetChar, int topLine,
                            QSynedit::CharPos caret, QSynedit::CharPos selectionAnchor) {
         mEditor->setCaretAndSelection(caret, selectionAnchor, caret);
@@ -240,7 +240,7 @@ void TestEditorDisplay::test_dnd_undo_restores_caret()
     dragAndUndo(beginLine - 23, mEditor->lineText(beginLine - 23).indexOf("for"),
                 beginLine - 29, begin, end);
 
-    QSynedit::CharPos semicolonEnd{mEditor->lineText(beginLine + 1).indexOf(';') + 1,
+    QSynedit::CharPos semicolonEnd{(int)mEditor->lineText(beginLine + 1).indexOf(';') + 1,
                                    beginLine + 1};
     targetLine = beginLine - 8;
     targetChar = mEditor->lineText(targetLine).indexOf("connect");
@@ -669,7 +669,7 @@ void TestEditorDisplay::test_stl_paint_profile()
             evalTimer.start();
             for (int i = 0; i < positions.size(); ++i) {
                 PStatement statement = parser->findStatementOf(
-                            fileName, expressions[i], positions[i].line);
+                            fileName, expressions[i], positions[i].line, 0);
                 while (statement && statement->kind == StatementKind::Alias)
                     statement = parser->findAliasedStatement(statement);
                 if (statement)
@@ -682,7 +682,6 @@ void TestEditorDisplay::test_stl_paint_profile()
         qint64 unitCount = 0;
         auto measureLineExtraction = [&]() {
             unitCount = 0;
-            CppExpressionExtractor extractor(mEditor.get(), mEditor->syntaxer());
             QSynedit::PSyntaxer syntaxer = mEditor->syntaxer()->createInstance();
             QElapsedTimer timer;
             timer.start();
@@ -693,7 +692,8 @@ void TestEditorDisplay::test_stl_paint_profile()
                     input.append({syntaxer->getToken(), syntaxer->getTokenType()});
                     syntaxer->next();
                 }
-                QVector<CppExpressionUnit> units = extractor.extractLine(line, input);
+                QVector<CppExpressionUnit> units = CppExpressionExtractor::extractLine(
+                            mEditor.get(), mEditor->syntaxer(), line, input);
                 unitCount += units.size();
             }
             return timer.nsecsElapsed();

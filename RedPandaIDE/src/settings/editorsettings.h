@@ -27,6 +27,8 @@ public:
     explicit EditorSettings(SettingsPersistor * persistor);
     QByteArray defaultEncoding() const;
     void setDefaultEncoding(const QByteArray& value);
+    QString defaultNewlineType() const;
+    void setDefaultNewlineType(const QString &value);
     bool autoIndent() const;
     void setAutoIndent(bool value);
     bool addIndent() const;
@@ -227,6 +229,8 @@ public:
 
     bool fillIndents() const;
     void setFillIndents(bool newFillIndents);
+    QSynedit::BlankLineIndentGuideMode blankLineIndentGuideMode() const;
+    void setBlankLineIndentGuideMode(QSynedit::BlankLineIndentGuideMode value);
 
     int mouseWheelScrollSpeed() const;
     void setMouseWheelScrollSpeed(int newMouseWheelScrollSpeed);
@@ -321,6 +325,7 @@ private:
     int mTabWidth;
     bool mShowIndentLines;
     bool mFillIndents;
+    QSynedit::BlankLineIndentGuideMode mBlankLineIndentGuideMode;
     bool mRainbowIndentGuides;
     bool mRainbowIndents;
     // caret
@@ -423,6 +428,7 @@ private:
 
     //Misc
     QByteArray mDefaultEncoding;
+    QString mDefaultNewlineType;
     bool mAutoDetectFileEncoding;
     bool mReadOnlySytemHeader;
     bool mAutoLoadLastFiles;

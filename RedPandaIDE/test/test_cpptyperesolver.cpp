@@ -13,7 +13,7 @@ void TestCppTypeResolver::test_type_resolver_binds_custom_template_members()
                 "  ValueType value();\n"
                 "};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -58,7 +58,7 @@ void TestCppTypeResolver::test_type_resolver_applies_default_template_arguments(
                 "  reference front();\n"
                 "};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -93,7 +93,7 @@ void TestCppTypeResolver::test_type_resolver_namespace_defaults_do_not_capture_c
                 "}\n"
                 "template<typename U> struct Caller { using type = N::Identity; };\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -166,6 +166,30 @@ void TestCppTypeResolver::test_type_resolution_cache_respects_bindings_and_switc
 }
 
 
+void TestCppTypeResolver::test_type_resolution_cache_reuses_empty_bindings()
+{
+    StatementModel model;
+    PStatement value = StatementFactory::createClass(PStatement(), "Value", "Value");
+    model.add(value);
+    TypeInfo type;
+    type.qualifiedName = "Value";
+    type.qualifiedNameText = "Value";
+    CppTypeResolver resolver(model);
+    CppTypeResolver::EvaluationContext evaluation;
+
+    ClassInstance first = resolver.resolveInstance(type, {}, {}, &evaluation);
+    QCOMPARE(first.declaration, value);
+    int cacheCount = evaluation.resolvedTypes->count();
+    QVERIFY(cacheCount > 0);
+
+    ClassInstance second = resolver.resolveInstance(type, {}, {}, &evaluation);
+    QCOMPARE(second.declaration, value);
+    QCOMPARE(evaluation.resolvedTypes->count(), cacheCount);
+    QCOMPARE(resolver.resolve(type, {}, {}, &evaluation).declaration.lock(), value);
+    QCOMPARE(evaluation.resolvedTypes->count(), cacheCount);
+}
+
+
 void TestCppTypeResolver::test_type_resolver_resolves_multisegment_aliases()
 {
     QVector<DeclarationInfo> declarations;
@@ -193,7 +217,7 @@ void TestCppTypeResolver::test_type_resolver_resolves_multisegment_aliases()
                 "namespace Reopened { struct Value { using value_type = int; }; }\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -256,7 +280,7 @@ void TestCppTypeResolver::test_type_resolver_binds_dependent_base_members()
                 "  reference front();\n"
                 "};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -302,7 +326,7 @@ void TestCppTypeResolver::test_type_resolver_reference_collapsing_and_cycles()
                 "using First = Second;\n"
                 "using Second = First;\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -323,7 +347,7 @@ void TestCppTypeResolver::test_type_resolver_reference_collapsing_and_cycles()
     QVERIFY(parseDeclarationText("__add_lvalue_reference(std::string) value;", builtinReference));
     QCOMPARE(builtinReference.specifiers.type.qualifiedName,
              QString("__add_lvalue_reference(std::string)"));
-    QVERIFY(resolver.resolve(builtinReference.specifiers.type).qualifiedName.isEmpty());
+    QCOMPARE(resolver.resolve(builtinReference.specifiers.type).toString(), "std::string &");
     CppTypeResolver clangResolver(
                 model, nullptr, {CppCompilerType::Clang, CppVersion::Cpp17});
     QCOMPARE(clangResolver.resolve(builtinReference.specifiers.type).toString(), "std::string &");
@@ -375,7 +399,7 @@ void TestCppTypeResolver::test_type_resolver_selects_specializations_and_rebind(
                 "template<typename T> struct Ambiguous<T*> { using type = T; };\n"
                 "template<typename T> struct Ambiguous<const T> { using type = T; };\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -430,7 +454,7 @@ void TestCppTypeResolver::test_type_resolver_ignores_recursive_nonmatching_speci
                 "  struct hash<enable_helper<variant<Types...>, remove_const_t<Types>...>> {};\n"
                 "}\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/recursive_specialization.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -450,7 +474,7 @@ void TestCppTypeResolver::test_type_resolver_preserves_fixed_arguments_in_specia
                 "template<typename A> struct Vector<bool, A> { using reference = Vector; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -474,7 +498,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_static_const_member_defau
                 "template<typename T, bool = HasStorage<T>::value> struct Reference { using type = int; };\n"
                 "template<typename T> struct Reference<T, false> {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -483,7 +507,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_static_const_member_defau
     PStatement hasStorage = findStatement(model.childrenStatements(), "HasStorage");
     QVERIFY(hasStorage);
     PStatement valueStatement = findStatement(
-                std::dynamic_pointer_cast<Statement>(hasStorage)->children, "value");
+                std::dynamic_pointer_cast<ScopeStatement>(hasStorage)->children, "value");
     QVERIFY(valueStatement);
     QVERIFY(statementIsStatic(valueStatement));
     QVERIFY(std::dynamic_pointer_cast<Statement>(valueStatement)->typeInfo.qualifiers.testFlag(
@@ -504,7 +528,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_specialized_static_const_
                 "template<typename T, bool = HasStorage<T>::value> struct Reference { using type = int; };\n"
                 "template<typename T> struct Reference<T, false> {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -527,7 +551,7 @@ void TestCppTypeResolver::test_type_resolver_matches_nested_class_specialization
                 "template<typename T, bool = HasStorage<T>::value> struct Reference { using type = int; };\n"
                 "template<typename T> struct Reference<T, false> {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -551,7 +575,7 @@ void TestCppTypeResolver::test_type_resolver_matches_injected_specialization_def
                 "struct Reference { using type = int; };\n"
                 "template<typename T> struct Reference<T, false> {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -567,7 +591,7 @@ void TestCppTypeResolver::test_type_resolver_selects_specializations_across_reop
 {
     QVector<DeclarationInfo> declarations;
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     auto build = [&](const QString &text, const QString &fileName) {
         declarations.clear();
         QVERIFY(parseSyntaxText(text, declarations));
@@ -615,7 +639,7 @@ void TestCppTypeResolver::test_type_resolver_computes_bounded_traits()
                 "template<Lock L> struct LockDerived : LockBase<L> { using type = int; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -698,7 +722,7 @@ void TestCppTypeResolver::test_type_operations_resolve_container_and_iterator_ch
                 "  };\n"
                 "} }\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -761,7 +785,7 @@ void TestCppTypeResolver::test_type_operations_resolve_standard_range_views()
                 "}\n"
                 "class ToString { public: std::string operator()(int); };\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -772,7 +796,8 @@ void TestCppTypeResolver::test_type_operations_resolve_standard_range_views()
         DeclarationInfo result;
         CppTokenizer tokenizer;
         tokenizer.tokenize({declaration});
-        CppTokenCursor cursor(tokenizer);
+        QVector<PreprocessedToken> tokenViews = toTokenList(tokenizer.tokens());
+        TokenCursor cursor(tokenViews);
         CppDeclarationParser parser(cursor);
         if (!parser.parseDeclaration(result))
             return TypeInfo();
@@ -805,7 +830,7 @@ void TestCppTypeResolver::test_inline_namespace_member_lookup()
     QVector<DeclarationInfo> declarations;
     QVERIFY(parseSyntaxText("namespace N { namespace Inner { int early; } inline namespace Inner { using String = int; } }", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     builder.build(declarations.first(), context);
@@ -825,7 +850,7 @@ void TestCppTypeResolver::test_reopened_namespace_lookup_checks_all_declarations
     QVector<DeclarationInfo> declarations;
     QVERIFY(parseSyntaxText("namespace N { int first; }", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext firstContext;
     firstContext.fileName = "/tmp/a.h";
     firstContext.boundaryAncestor = "/tmp/a.h";
@@ -851,7 +876,7 @@ void TestCppTypeResolver::test_namespace_using_lookup_prefers_declared_function(
                 "namespace std { using ::abort; }\n"
                 "using std::abort;\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -876,7 +901,7 @@ void TestCppTypeResolver::test_reopened_nested_namespace_lookup_checks_all_branc
                     "namespace N { namespace Inner { namespace Leaf {} } }",
                     declarations));
         StatementModel model;
-        CppStatementBuilder builder(model);
+        CppStatementBuilder builder(model, mTokenizer);
         StatementBuildContext context;
         context.fileName = "/tmp/base.h";
         context.boundaryAncestor = "/tmp/base.h";
@@ -925,7 +950,7 @@ void TestCppTypeResolver::test_reopened_nested_namespace_lookup_checks_all_branc
 void TestCppTypeResolver::test_namespace_lookup_transparency_and_scope_boundaries()
 {
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     QVector<DeclarationInfo> declarations;
     auto build = [&](const QString &text, const QString &fileName) {
         declarations.clear();
@@ -979,7 +1004,7 @@ void TestCppTypeResolver::test_namespace_lookup_transparency_and_scope_boundarie
     PStatement function = resolver.findStatement("f");
     QVERIFY(function);
     QVERIFY(resolver.findStatement("local", function));
-    PStatement block = findStatement(std::dynamic_pointer_cast<Statement>(function)->children, "block");
+    PStatement block = findStatement(std::dynamic_pointer_cast<ScopeStatement>(function)->children, "block");
     QVERIFY(block);
     QVERIFY(resolver.findStatement("inner", block));
 }
@@ -991,7 +1016,7 @@ void TestCppTypeResolver::test_namespace_delete_does_not_reinsert_transparent_de
     QVERIFY(parseSyntaxText("namespace outer { namespace regular {"
                             " inline namespace abi { int value; } } }", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     context.boundaryAncestor = context.fileName;
@@ -1010,7 +1035,7 @@ void TestCppTypeResolver::test_namespace_delete_does_not_reinsert_transparent_de
 void TestCppTypeResolver::test_qualified_lookup_respects_lexical_and_local_scopes()
 {
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     QVector<DeclarationInfo> declarations;
     auto build = [&](const QString &text, const QString &fileName) {
         declarations.clear();
@@ -1046,7 +1071,7 @@ void TestCppTypeResolver::test_qualified_lookup_respects_lexical_and_local_scope
     QVERIFY(local);
     QCOMPARE(local->parentScope.lock(), function);
     QVERIFY(!resolver.findStatement("f::value"));
-    PStatement block = findStatement(std::dynamic_pointer_cast<Statement>(function)->children, "block");
+    PStatement block = findStatement(std::dynamic_pointer_cast<ScopeStatement>(function)->children, "block");
     QVERIFY(block);
     QVERIFY(resolver.findStatement("inner", block));
     QVERIFY(!resolver.findStatement("inner", function));
@@ -1070,7 +1095,7 @@ void TestCppTypeResolver::test_inherited_member_enumeration_and_access()
                 "struct PublicDerived : Base {};\n"
                 "struct ProtectedDerived : protected Base {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/inheritance.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1083,17 +1108,17 @@ void TestCppTypeResolver::test_inherited_member_enumeration_and_access()
     PStatement publicDerived = resolver.findStatement("PublicDerived");
     PStatement protectedDerived = resolver.findStatement("ProtectedDerived");
     QVERIFY(base && derived && publicDerived && protectedDerived);
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(base)->classKey, ClassKey::Struct);
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(derived)->classKey, ClassKey::Class);
-    PStatement basePublicValue = findStatement(std::dynamic_pointer_cast<Statement>(base)->children, "publicValue");
-    PStatement baseProtectedValue = findStatement(std::dynamic_pointer_cast<Statement>(base)->children, "protectedValue");
-    PStatement basePrivateValue = findStatement(std::dynamic_pointer_cast<Statement>(base)->children, "privateValue");
-    PStatement baseConstructor = findStatement(std::dynamic_pointer_cast<Statement>(base)->children, "Base");
+    QCOMPARE(std::dynamic_pointer_cast<ClassStatement>(base)->classKey, ClassKey::Struct);
+    QCOMPARE(std::dynamic_pointer_cast<ClassStatement>(derived)->classKey, ClassKey::Class);
+    PStatement basePublicValue = findStatement(std::dynamic_pointer_cast<ScopeStatement>(base)->children, "publicValue");
+    PStatement baseProtectedValue = findStatement(std::dynamic_pointer_cast<ScopeStatement>(base)->children, "protectedValue");
+    PStatement basePrivateValue = findStatement(std::dynamic_pointer_cast<ScopeStatement>(base)->children, "privateValue");
+    PStatement baseConstructor = findStatement(std::dynamic_pointer_cast<ScopeStatement>(base)->children, "Base");
     PStatement baseAction;
     PStatement baseIntOverload;
-    for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<Statement>(base)->children.values("action")) {
+    for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<ScopeStatement>(base)->children.values("action")) {
         PStatement action = weak.lock();
-        if (action && std::dynamic_pointer_cast<Statement>(action)->parameters.isEmpty())
+        if (action && std::dynamic_pointer_cast<FunctionStatement>(action)->parameters.isEmpty())
             baseAction = action;
         else
             baseIntOverload = action;
@@ -1109,7 +1134,7 @@ void TestCppTypeResolver::test_inherited_member_enumeration_and_access()
     QVERIFY(members.contains(baseIntOverload));
     PStatement override;
     for (const PStatement &member : members) {
-        if (member->command == "action" && std::dynamic_pointer_cast<Statement>(member)->parameters.isEmpty()) {
+        if (member->command == "action" && std::dynamic_pointer_cast<FunctionStatement>(member)->parameters.isEmpty()) {
             override = member;
             break;
         }
@@ -1134,7 +1159,7 @@ void TestCppTypeResolver::test_const_member_with_nonmember_candidates()
                 "  friend Iterator operator+(int, Iterator) { return {}; }\n"
                 "};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/const_member_with_nonmember.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1171,7 +1196,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_nothrow_invocable_for_fun
                 "template<typename T> struct Selector<T, true> { using type = std::string; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/nothrow_invocable.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1230,7 +1255,7 @@ void TestCppTypeResolver::test_type_resolver_matches_explicit_specialization_thr
                 "template<> struct Trait<std::string> { using type = std::string; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/alias_specialization.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1263,7 +1288,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_constructible_traits()
                 "struct NoDefault { NoDefault(int); };\n"
                 "struct Implicit {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/constructible.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1299,7 +1324,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_constructible_from_types(
                 "struct NoDefault { NoDefault(int); };\n"
                 "struct Implicit {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/constructible_types.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1360,7 +1385,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_copy_constructible_throug
                 "template<> struct Selector<true> { using type = std::string; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/copy_constructible.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1397,7 +1422,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_copy_constructible_in_inl
                 "template<> struct Selector<true> { using type = std::string; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/inline_copy_constructible.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1430,7 +1455,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_move_and_default_construc
                 "template<> struct Selector<true> { using type = std::string; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/move_default_constructible.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1467,7 +1492,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_invocable_r()
                 "template<> struct Selector<true> { using type = std::string; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/invocable_r.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1521,7 +1546,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_invocable_r_with_inherite
                 "template<> struct Selector<true> { using type = std::string; };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/inherited_invocable_r.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1545,7 +1570,7 @@ void TestCppTypeResolver::test_type_resolver_expands_non_type_pack_arguments()
                 "template<bool B> struct Selector { using type = FalseType; };\n"
                 "template<> struct Selector<true> { using type = int; };\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/non_type_pack.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1595,7 +1620,7 @@ void TestCppTypeResolver::test_type_resolver_evaluates_logical_trait_single_valu
                 "template<bool B> struct Selector { using type = FalseType; };\n"
                 "template<> struct Selector<true> { using type = int; };\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/logical_single_values.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1642,7 +1667,7 @@ void TestCppTypeResolver::test_type_resolver_resolves_alias_to_clang_type_builti
                 "  template<typename T> using Reference = __add_lvalue_reference(T);\n"
                 "}\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/builtin_alias.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1668,6 +1693,653 @@ void TestCppTypeResolver::test_type_resolver_resolves_alias_to_clang_type_builti
     }
 }
 
+void TestCppTypeResolver::test_type_resolver_gcc_type_builtins()
+{
+    StatementModel model;
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+    CppTypeResolver clangResolver(model, nullptr, {CppCompilerType::Clang, CppVersion::Cpp17});
+
+    struct Case {
+        const char *builtinType;
+        const char *expected;
+    };
+    const Case cases[] = {
+        {"__add_lvalue_reference(int)", "int &"},
+        {"__add_lvalue_reference(int&)", "int &"},
+        {"__add_lvalue_reference(int&&)", "int &"},
+        {"__add_lvalue_reference(void)", "void"},
+        {"__add_rvalue_reference(int)", "int &&"},
+        {"__add_rvalue_reference(int&)", "int &"},
+        {"__add_rvalue_reference(void)", "void"},
+        {"__add_pointer(int)", "int *"},
+        {"__add_pointer(int&)", "int *"},
+        {"__add_pointer(void)", "void *"},
+        {"__remove_cv(const int)", "int"},
+        {"__remove_cv(volatile int)", "int"},
+        {"__remove_cv(const int*)", "const int *"},
+        {"__remove_cv(int* const)", "int *"},
+        {"__remove_cv(const int[3])", "int [3]"},
+        {"__remove_cvref(int* const)", "int *"},
+        {"__decay(int)", "int"},
+        {"__decay(const int&)", "int"},
+        {"__decay(const int*)", "const int *"},
+        {"__decay(int* const)", "int *"},
+        {"__decay(int[3])", "int *"},
+        {"__decay(const int[3])", "const int *"},
+        {"__decay(int[2][3])", "int (*)[3]"},
+        {"__remove_extent(int[2])", "int"},
+        {"__remove_all_extents(int[2][3])", "int"},
+        {"__remove_reference(int&)", "int"},
+        {"__remove_reference(int&&)", "int"},
+        {"__remove_cvref(const int&)", "int"},
+        {"__remove_cvref(volatile int&&)", "int"},
+        {"__remove_pointer(int*)", "int"},
+        {"__remove_pointer(int)", "int"}
+    };
+    for (const Case &test : cases) {
+        DeclarationInfo declaration;
+        QVERIFY2(parseDeclarationText(QString(test.builtinType) + " value;", declaration),
+                 test.builtinType);
+        const QString actual = gccResolver.resolve(declaration.specifiers.type).toString();
+        QVERIFY2(actual == test.expected,
+                 qPrintable(QString(test.builtinType) + " -> " + actual));
+    }
+
+    DeclarationInfo clangOnly;
+    QVERIFY(parseDeclarationText("__remove_reference_t(int&) value;", clangOnly));
+    QVERIFY(gccResolver.resolve(clangOnly.specifiers.type).qualifiedName.isEmpty());
+    QVERIFY(!clangResolver.resolve(clangOnly.specifiers.type).qualifiedName.isEmpty());
+
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "template<typename T> using GccPtr = __add_pointer(T);\n"
+                "template<typename T> using GccNoRefCv = __remove_cvref(T);\n"
+                "template<typename T> using GccNoPointer = __remove_pointer(T);\n", declarations));
+    StatementModel aliasModel;
+    CppStatementBuilder builder(aliasModel, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/gcc_type_builtin_alias.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver aliasResolver(aliasModel, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    DeclarationInfo ptrAlias;
+    QVERIFY(parseDeclarationText("GccPtr<int> value;", ptrAlias));
+    QVERIFY2(aliasResolver.resolve(ptrAlias.specifiers.type).toString() == "int *",
+             qPrintable(aliasResolver.resolve(ptrAlias.specifiers.type).toString()));
+    DeclarationInfo refCvAlias;
+    QVERIFY(parseDeclarationText("GccNoRefCv<const int&> value;", refCvAlias));
+    QVERIFY2(aliasResolver.resolve(refCvAlias.specifiers.type).toString() == "int",
+             qPrintable(aliasResolver.resolve(refCvAlias.specifiers.type).toString()));
+    DeclarationInfo noPtrAlias;
+    QVERIFY(parseDeclarationText("GccNoPointer<int*> value;", noPtrAlias));
+    QVERIFY2(aliasResolver.resolve(noPtrAlias.specifiers.type).toString() == "int",
+             qPrintable(aliasResolver.resolve(noPtrAlias.specifiers.type).toString()));
+}
+
+void TestCppTypeResolver::test_type_resolver_gcc_value_builtins()
+{
+    StatementModel model;
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    struct Case {
+        const char *expression;
+        const char *expected;
+    };
+    const Case cases[] = {
+        {"__is_pointer(int*)", "true"},
+        {"__is_pointer(int* const)", "true"},
+        {"__is_pointer(int)", "false"},
+        {"__is_pointer(int&)", "false"},
+        {"__is_reference(int&)", "true"},
+        {"__is_reference(int&&)", "true"},
+        {"__is_reference(int*)", "false"},
+        {"__is_const(const int)", "true"},
+        {"__is_const(int)", "false"},
+        {"__is_const(const int*)", "false"},
+        {"__is_const(int* const)", "true"},
+        {"__is_const(const int&)", "false"},
+        {"__is_const(const int[3])", "true"},
+        {"__is_volatile(volatile int)", "true"},
+        {"__is_volatile(int)", "false"},
+        {"__is_function(void(int))", "true"},
+        {"__is_function(int(*)(int))", "false"},
+        {"__is_function(int)", "false"},
+        {"__is_object(int)", "true"},
+        {"__is_object(int*)", "true"},
+        {"__is_object(int[3])", "true"},
+        {"__is_object(int&)", "false"},
+        {"__is_object(void(int))", "false"},
+        {"__is_object(void)", "false"},
+        {"__is_object(const void)", "false"},
+        {"__is_convertible(int, int)", "true"},
+        {"__is_member_pointer(int C::*)", "true"},
+        {"__is_member_pointer(int (C::*)())", "true"},
+        {"__is_member_pointer(int* const)", "false"},
+        {"__is_member_pointer(int)", "false"},
+        {"__is_member_object_pointer(int C::*)", "true"},
+        {"__is_member_object_pointer(int (C::*)())", "false"},
+        {"__is_member_object_pointer(int*)", "false"},
+        {"__is_member_function_pointer(int (C::*)())", "true"},
+        {"__is_member_function_pointer(int (C::*)() const)", "true"},
+        {"__is_member_function_pointer(int C::*)", "false"},
+        {"__is_member_function_pointer(int(*)(int))", "false"},
+        {"__is_convertible(int, void*)", "false"},
+        {"__is_convertible(int*, const void*)", "true"},
+        {"__is_convertible(const void*, int*)", "false"}
+    };
+    for (const Case &test : cases) {
+        CppTypeResolver::EvaluationContext evaluation;
+        const QString actual = gccResolver.evaluateConstantValue(
+                QString::fromUtf8(test.expression), {}, {}, evaluation);
+        QVERIFY2(actual == test.expected,
+                 qPrintable(QString(test.expression) + " -> " + actual));
+    }
+}
+
+void TestCppTypeResolver::test_type_resolver_assignable_and_unnamed_templates()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "struct UserAssign { UserAssign& operator=(const UserAssign&) { return *this; } UserAssign() = default; };\n"
+                "struct DelCopyA { DelCopyA& operator=(const DelCopyA&) = delete; DelCopyA() = default; };\n"
+                "template<typename T, typename U> struct is_assignable {};\n"
+                "template<typename T> struct is_copy_assignable {};\n"
+                "template<typename T, bool, bool> struct UnnamedParams {};\n"
+                "template<typename T, bool, bool> struct MergedParams;\n"
+                "template<typename T, bool A, bool B> struct MergedParams { using type = T; };\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/assignable_and_unnamed.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    const struct {
+        const char *expression;
+        const char *expected;
+    } cases[] = {
+        {"__is_assignable(int&, int)", "true"},
+        {"__is_assignable(int, int)", "false"},
+        {"__is_assignable(int&, double)", "true"},
+        {"__is_assignable(const int&, int)", "false"},
+        {"__is_assignable(int*, const int*)", "false"},
+        {"__is_assignable(const int*&, int*)", "true"},
+        {"__is_assignable(UserAssign&, const UserAssign&)", "true"},
+        {"__is_assignable(DelCopyA&, const DelCopyA&)", "false"},
+        {"bool(1)", "true"},
+        {"bool(0)", "false"}
+    };
+    for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
+        CppTypeResolver::EvaluationContext evaluation;
+        const QString actual = gccResolver.evaluateConstantValue(
+                    QString::fromUtf8(cases[i].expression), {}, {}, evaluation);
+        QVERIFY2(actual == cases[i].expected,
+                 qPrintable(QString(cases[i].expression) + " -> " + actual));
+    }
+
+    // Standard traits is_assignable / is_copy_assignable
+    for (const auto &p : QList<QPair<QString, QString>>{
+             {"is_assignable<int&, double>::value", "true"},
+             {"is_assignable<int, int>::value", "false"},
+             {"is_copy_assignable<DelCopyA>::value", "false"},
+             {"is_copy_assignable<int>::value", "true"}}) {
+        CppTypeResolver::EvaluationContext evaluation;
+        QCOMPARE(gccResolver.evaluateConstantValue(p.first, {}, {}, evaluation), p.second);
+    }
+
+    // Unnamed template parameters instantiate without name collisions
+    DeclarationInfo unnamedDecl;
+    QVERIFY(parseDeclarationText("UnnamedParams<int, true, false> u;", unnamedDecl));
+    TypeInfo unnamedResolved = gccResolver.resolve(unnamedDecl.specifiers.type);
+    QCOMPARE(unnamedResolved.templateArguments.size(), 3);
+    QCOMPARE(unnamedResolved.templateArguments.at(1).toString(), QString("true"));
+    QCOMPARE(unnamedResolved.templateArguments.at(2).toString(), QString("false"));
+
+    // Forward declaration with commented-out names merged with named definition gets backfilled names
+    PStatement mergedDecl = gccResolver.findStatement("MergedParams");
+    QVERIFY(mergedDecl);
+    auto normal = std::dynamic_pointer_cast<Statement>(mergedDecl);
+    QVERIFY(normal && normal->templateParameters.size() == 3);
+    QCOMPARE(normal->templateParameters[1].name, QString("A"));
+    QCOMPARE(normal->templateParameters[2].name, QString("B"));
+
+    // Explicit function template pack arguments bind into parameterPacks
+    QVector<DeclarationInfo> fnDecls;
+    QVERIFY(parseSyntaxText("template<typename... Ts> int packFn(int x);\n", fnDecls));
+    for (const DeclarationInfo &d : fnDecls)
+        builder.build(d, context);
+    PStatement packFn = gccResolver.findStatement("packFn");
+    QVERIFY(packFn);
+    CppTypeResolver::EvaluationContext callEv;
+    TypeInfo argInt = gccResolver.parseTypeText("int", callEv);
+    QVector<TemplateArgument> expl{TemplateArgument::fromType(argInt), TemplateArgument::fromType(argInt)};
+    ClassInstance outInst;
+    CallResolution invoc;
+    TypeInfo fnRet = gccResolver.invokeFunction(packFn, {argInt}, expl, &callEv, &outInst, nullptr, &invoc);
+    QVERIFY2(!fnRet.qualifiedName.isEmpty(), qPrintable("packFn ret: " + fnRet.toString()));
+    QVERIFY(invoc.bindings);
+    auto packIt = invoc.bindings->parameterPacks.constFind("Ts");
+    QVERIFY(packIt != invoc.bindings->parameterPacks.constEnd());
+    QCOMPARE(packIt.value().size(), 2);
+}
+
+void TestCppTypeResolver::test_type_resolver_template_pack_pattern_expansion()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "template<bool V> struct BoolTag { static constexpr bool value = V; };\n"
+                "template<bool C, typename T = void> struct EnIf {};\n"
+                "template<typename T> struct EnIf<true, T> { using type = T; };\n"
+                "template<bool C, typename T = void> using EnIfT = typename EnIf<C, T>::type;\n"
+                "template<typename T, typename...> using FirstType = T;\n"
+                "template<typename... Bs> using PackFirst = FirstType<BoolTag<true>, EnIfT<Bs::value, void>...>;\n"
+                "template<typename... Bs> struct AndBase : FirstType<BoolTag<true>, EnIfT<Bs::value, void>...> {};\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/pack_pattern.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver resolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    CppTypeResolver::EvaluationContext ev1;
+    TypeInfo okType = resolver.resolveType(
+                resolver.parseTypeText("PackFirst<BoolTag<true>, BoolTag<true>>", ev1), {}, {}, ev1);
+    QCOMPARE(okType.toString(), QString("BoolTag<true>"));
+
+    // Second pack element fails enable_if -> alias substitution must fail (empty result).
+    CppTypeResolver::EvaluationContext ev2;
+    TypeInfo failType = resolver.resolveType(
+                resolver.parseTypeText("PackFirst<BoolTag<true>, BoolTag<false>>", ev2), {}, {}, ev2);
+    QVERIFY2(failType.qualifiedName.isEmpty(), qPrintable(failType.toString()));
+
+    // Base-class pattern substitution with decltype expression is exercised in stdlib tests;
+    // Also check class template base with complex pack pattern directly:
+    CppTypeResolver::EvaluationContext ev3;
+    TypeInfo okBase = resolver.resolveType(
+                resolver.parseTypeText("AndBase<BoolTag<true>, BoolTag<true>>", ev3), {}, {}, ev3);
+    QCOMPARE(okBase.qualifiedName, QString("AndBase"));
+
+    CppTypeResolver::EvaluationContext evEmpty;
+    TypeInfo emptyPackType = resolver.resolveType(
+                resolver.parseTypeText("PackFirst<>", evEmpty), {}, {}, evEmpty);
+    QCOMPARE(emptyPackType.toString(), QString("BoolTag<true>"));
+
+    CppTypeResolver::EvaluationContext ev4;
+    TypeInfo dtPat = resolver.parseTypeText("decltype(f<_Bn...>(0))", ev4);
+    TemplateBindings dtBindings;
+    QHash<QString, QVector<TemplateArgument>> dtPacks;
+    TypeInfo t1 = resolver.parseTypeText("Foo", ev4);
+    TypeInfo t2 = resolver.parseTypeText("Bar", ev4);
+    dtPacks.insert("_Bn", {TemplateArgument::fromType(t1), TemplateArgument::fromType(t2)});
+    TypeInfo dtSub = resolver.substituteTypePattern(dtPat, dtBindings, dtPacks, ev4);
+    QVERIFY(!dtSub.qualifiedName.contains("_Bn"));
+    QVERIFY(dtSub.qualifiedName.contains("Foo") && dtSub.qualifiedName.contains("Bar"));
+
+    TemplateBindings wrapBindings;
+    wrapBindings.insert("_Tp", TemplateArgument::fromType(t1));
+    TypeInfo wrapPat = resolver.parseTypeText("PackPair<_Tp, _Tp>", ev4);
+    TypeInfo wrapSub = resolver.substituteTypePattern(wrapPat, wrapBindings, {}, ev4);
+    QVERIFY(!wrapSub.qualifiedNameText.contains("_Tp"));
+    for (const auto &arg : wrapSub.templateArguments) {
+        QVERIFY(arg.type && !arg.constantExpression.contains("_Tp"));
+    }
+
+    QVector<DeclarationInfo> partDecls;
+    QVERIFY(parseSyntaxText(
+                "template<typename T, typename... Ts> struct Layer { static constexpr int kind = 0; };\n"
+                "template<typename... Ts> struct Layer<int, Ts...> { static constexpr int kind = 1; };\n",
+                partDecls));
+    for (const DeclarationInfo &d : partDecls)
+        builder.build(d, context);
+
+    CppTypeResolver::EvaluationContext psEv;
+    TypeInfo partMatch = resolver.resolveType(
+                resolver.parseTypeText("Layer<int, double, char>", psEv), {}, {}, psEv);
+    QVERIFY(partMatch.declaration.lock());
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(partMatch.declaration.lock())->templateKind,
+             TemplateDeclarationKind::PartialSpecialization);
+    TypeInfo partEmptyPack = resolver.resolveType(
+                resolver.parseTypeText("Layer<int>", psEv), {}, {}, psEv);
+    QVERIFY(partEmptyPack.declaration.lock());
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(partEmptyPack.declaration.lock())->templateKind,
+             TemplateDeclarationKind::PartialSpecialization);
+    TypeInfo primMatch = resolver.resolveType(
+                resolver.parseTypeText("Layer<double, int>", psEv), {}, {}, psEv);
+    QVERIFY(primMatch.declaration.lock());
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(primMatch.declaration.lock())->templateKind,
+             TemplateDeclarationKind::Primary);
+
+    QVector<DeclarationInfo> outerDecls;
+    QVERIFY(parseSyntaxText(
+                "template<typename... Ts> struct Outer { struct member { }; };\n", outerDecls));
+    for (const DeclarationInfo &d : outerDecls)
+        builder.build(d, context);
+    CppTypeResolver::EvaluationContext msEv;
+    TypeInfo msPat = resolver.parseTypeText("Outer<_Ts...>::member", msEv);
+    TypeInfo el1 = resolver.parseTypeText("Foo", msEv);
+    TypeInfo el2 = resolver.parseTypeText("Bar", msEv);
+    QHash<QString, QVector<TemplateArgument>> msPacks;
+    msPacks.insert("_Ts", {TemplateArgument::fromType(el1), TemplateArgument::fromType(el2)});
+    TypeInfo msSub = resolver.substituteTypePattern(msPat, {}, msPacks, msEv);
+    QCOMPARE(msSub.toString(), QString("Outer<Foo,Bar>::member"));
+}
+
+void TestCppTypeResolver::test_type_resolver_triviality_builtins()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "struct Empty {};\n"
+                "struct Triv { int x; };\n"
+                "struct NonTrivDtor { ~NonTrivDtor() {} int x; };\n"
+                "struct NonTrivCtor { NonTrivCtor() {} int x; };\n"
+                "struct DefCtorInt { DefCtorInt() = default; int x; };\n"
+                "struct Str { Str(){} Str(const Str&){} Str& operator=(const Str&){return *this;} ~Str(){} };\n"
+                "struct HasStr { Str s; };\n"
+                "struct BaseTriv : Triv {};\n"
+                "struct BaseNonTrivDtor : NonTrivDtor {};\n"
+                "struct Poly { virtual void f(); };\n"
+                "struct PolyDtor { virtual ~PolyDtor() {} };\n"
+                "struct PureVirtual { virtual void f() = 0; };\n"
+                "struct PureV { virtual void f() = 0; };\n"
+                "struct DeletedCopy { DeletedCopy(const DeletedCopy&) = delete; DeletedCopy() = default; };\n"
+                "struct DeletedDtor { ~DeletedDtor() = delete; };\n"
+                "struct ConvOnly { ConvOnly(int) {} };\n"
+                "struct Conv { operator int() const; };\n"
+                "struct AggInit { int x = 5; };\n"
+                "struct VirtBase : virtual Triv {};\n"
+                "struct RefM { int &r; };\n"
+                "struct ConstM { const int x; };\n"
+                "struct ConstRef { const int &r; };\n"
+                "struct DelCopyA { DelCopyA& operator=(const DelCopyA&) = delete; };\n"
+                "struct PtrM { int* p; };\n"
+                "struct ConstArr { const int a[2]; };\n"
+                "struct VPoly { virtual void f(); };\n"
+                "struct Agg { int a[3]; };\n"
+                "struct DelMove { DelMove(DelMove&&) = delete; DelMove() = default; };\n"
+                "struct DelMoveA { DelMoveA& operator=(DelMoveA&&) = delete; DelMoveA() = default; };\n"
+                "struct UserAssign { UserAssign& operator=(const UserAssign&) { return *this; } UserAssign() = default; };\n"
+                "struct DefaultedMove { DefaultedMove() = default; DefaultedMove(DefaultedMove&&) = default; };\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/gcc_triviality_builtins.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    const struct {
+        const char *expression;
+        bool expected;
+    } cases[] = {
+        {"__is_trivially_copyable(int)", true},
+        {"__is_trivially_copyable(const int)", true},
+        {"__is_trivially_copyable(int&)", false},
+        {"__is_trivially_copyable(int*)", true},
+        {"__is_trivially_copyable(void)", false},
+        {"__is_trivially_copyable(int[3])", true},
+        {"__is_trivially_copyable(NonTrivDtor[2])", false},
+        {"__is_trivially_copyable(void())", false},
+        {"__is_trivially_copyable(Empty)", true},
+        {"__is_trivially_copyable(Triv)", true},
+        {"__is_trivially_copyable(NonTrivDtor)", false},
+        {"__is_trivially_copyable(DefCtorInt)", true},
+        {"__is_trivially_copyable(HasStr)", false},
+        {"__is_trivially_copyable(BaseTriv)", true},
+        {"__is_trivially_copyable(BaseNonTrivDtor)", false},
+        {"__is_trivially_copyable(Poly)", false},
+        {"__is_trivially_copyable(PolyDtor)", false},
+        {"__is_trivially_copyable(DeletedCopy)", true},
+        {"__is_trivially_copyable(DeletedDtor)", true},
+        {"__is_trivially_copyable(VirtBase)", false},
+        {"__is_trivially_copyable(ConstM)", true},
+        {"__is_trivially_copyable(ConstArr)", true},
+        {"__is_trivially_copyable(RefM)", true},
+        {"__is_trivially_copyable(DelCopyA)", true},
+        {"__is_trivially_copyable(ConstRef)", true},
+        {"__is_trivially_copyable(decltype(nullptr))", true},
+
+        {"__is_trivially_constructible(int)", true},
+        {"__is_trivially_constructible(const int)", true},
+        {"__is_trivially_constructible(int, double)", true},
+        {"__is_trivially_constructible(int, int, int)", false},
+        {"__is_trivially_constructible(int&)", false},
+        {"__is_trivially_constructible(int&, int&)", true},
+        {"__is_trivially_constructible(const int&, int)", true},
+        {"__is_trivially_constructible(int&&, int)", true},
+        {"__is_trivially_constructible(const int&, double)", true},
+        {"__is_trivially_constructible(void)", false},
+        {"__is_trivially_constructible(void())", false},
+        {"__is_trivially_constructible(volatile int)", true},
+        {"__is_trivially_constructible(Empty)", true},
+        {"__is_trivially_constructible(Triv)", true},
+        {"__is_trivially_constructible(Triv, int)", false},
+        {"__is_trivially_constructible(NonTrivCtor)", false},
+        {"__is_trivially_constructible(DefCtorInt)", true},
+        {"__is_trivially_constructible(NonTrivDtor)", false},
+        {"__is_trivially_constructible(HasStr)", false},
+        {"__is_trivially_constructible(PureVirtual)", false},
+        {"__is_trivially_constructible(PureV&, PureV&)", true},
+        {"__is_trivially_constructible(DeletedDtor)", false},
+        {"__is_trivially_constructible(ConvOnly, int)", false},
+        {"__is_trivially_constructible(int, Conv)", false},
+        {"__is_trivially_constructible(AggInit)", false},
+        {"__is_trivially_constructible(VirtBase)", false},
+        {"__is_trivially_constructible(int[2][3])", true},
+        {"__is_trivially_constructible(int[], int)", false},
+        {"__is_trivially_constructible(int[2], int)", false},
+        {"__is_trivially_constructible(const int[2])", true},
+        {"__is_trivially_constructible(Agg, Agg)", true},
+        {"__is_trivially_constructible(Agg, const Agg&)", true},
+        {"__is_trivially_constructible(Agg, Agg&&)", true},
+        {"__is_trivially_constructible(RefM)", false},
+        {"__is_trivially_constructible(ConstM)", false},
+        {"__is_trivially_constructible(VPoly)", false},
+        {"__is_trivially_constructible(PtrM)", true},
+        {"__is_trivially_constructible(int)", true},
+        {"__is_trivially_constructible(int[])", false},
+        {"__is_trivially_constructible(int[2])", true},
+        {"__is_trivially_constructible(Agg, int)", false},
+
+        {"__is_trivially_assignable(int, int)", false},
+        {"__is_trivially_assignable(int, double)", false},
+        {"__is_trivially_assignable(const int, int)", false},
+        {"__is_trivially_assignable(int&, int)", true},
+        {"__is_trivially_assignable(int&, const int)", true},
+        {"__is_trivially_assignable(int*, int*)", false},
+        {"__is_trivially_assignable(void, int)", false},
+        {"__is_trivially_assignable(Empty, const Empty&)", true},
+        {"__is_trivially_assignable(Triv, const Triv&)", true},
+        {"__is_trivially_assignable(Triv&, const Triv&)", true},
+        {"__is_trivially_assignable(Triv, HasStr)", false},
+        {"__is_trivially_assignable(NonTrivDtor, const NonTrivDtor&)", true},
+        {"__is_trivially_assignable(HasStr, int)", false},
+        {"__is_trivially_assignable(PureVirtual&, const PureVirtual&)", false},
+        {"__is_trivially_assignable(int&, double)", true},
+        {"__is_trivially_assignable(const int&, int)", false},
+        {"__is_trivially_assignable(int&&, int)", false},
+        {"__is_trivially_assignable(int, int&)", false},
+        {"__is_trivially_assignable(const Empty&, Empty)", false},
+        {"__is_trivially_assignable(Empty&, Empty)", true},
+        {"__is_trivially_assignable(Empty, Empty)", true},
+        {"__is_trivially_assignable(volatile int&, int)", true},
+        {"__is_trivially_assignable(ConstArr&, const ConstArr&)", false},
+        {"__is_trivially_assignable(Agg, int)", false},
+        {"__is_trivially_assignable(DelCopyA&, const DelCopyA&)", false},
+        {"__is_trivially_assignable(DelCopyA&, DelCopyA)", false},
+        {"__is_trivially_assignable(int&, Conv)", false},
+        {"__is_trivially_constructible(int*, const int*&)", false},
+        {"__is_trivially_constructible(int* const, const int* const&)", false},
+        {"__is_trivially_constructible(int**, const int**&)", false},
+        {"__is_trivially_constructible(void*, const void*&)", false},
+        {"__is_trivially_constructible(NonTrivDtor[2])", true},
+        {"__is_trivially_constructible(DeletedDtor[3])", true},
+        {"__is_trivially_constructible(DelMove, const DelMove&)", false},
+        {"__is_trivially_constructible(DelMoveA, const DelMoveA&)", false},
+        {"__is_trivially_constructible(DelMoveA, DelMoveA)", false},
+        {"__is_trivially_constructible(DefaultedMove, const DefaultedMove&)", false},
+        {"__is_trivially_constructible(Triv&, Triv)", false},
+        {"__is_trivially_constructible(Triv&, const Triv&)", false},
+        {"__is_trivially_constructible(NonTrivDtor&, NonTrivDtor)", false},
+        {"__is_trivially_assignable(Triv, HasStr)", false},
+        {"__is_trivially_assignable(Agg, int)", false},
+        {"__is_trivially_assignable(DelMove, DelMove)", false},
+        {"__is_trivially_assignable(UserAssign&, const UserAssign&)", false},
+        {"__has_trivial_destructor(DeletedDtor)", true},
+        {"__has_trivial_destructor(NonTrivDtor)", false},
+        {"__has_trivial_destructor(int)", true},
+        {"__has_trivial_destructor(void)", false}
+    };
+    QStringList failures;
+    for (const auto &test : cases) {
+        CppTypeResolver::EvaluationContext evaluation;
+        const QString actual = gccResolver.evaluateConstantValue(
+                QString::fromUtf8(test.expression), {}, {}, evaluation);
+        const QString expected = test.expected ? QStringLiteral("true") : QStringLiteral("false");
+        if (actual != expected)
+            failures.append(QString(test.expression) + " -> " + actual
+                            + " expected " + expected);
+    }
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QChar(10))));
+}
+
+void TestCppTypeResolver::test_type_resolver_triviality_standard_traits()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "struct Triv { int x; };\n"
+                "struct NonTrivDtor { ~NonTrivDtor() {} };\n"
+                "struct DeletedDtor { ~DeletedDtor() = delete; };\n"
+                "struct AggInit { int x = 5; };\n"
+                "template<typename T> struct is_trivially_copyable {};\n"
+                "template<typename T> struct is_trivially_destructible {};\n"
+                "template<typename T, typename... Args> struct is_trivially_constructible {};\n"
+                "template<typename T> struct is_trivially_default_constructible {};\n"
+                "template<typename T> struct is_trivially_copy_constructible {};\n"
+                "template<typename T> struct is_trivially_move_constructible {};\n"
+                "template<typename T, typename U> struct is_trivially_assignable {};\n"
+                "template<typename T> struct is_trivially_copy_assignable {};\n"
+                "template<typename T> struct is_trivially_move_assignable {};\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/gcc_triviality_std_traits.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    const struct {
+        const char *expression;
+        bool expected;
+    } cases[] = {
+        {"is_trivially_copyable<Triv>::value", true},
+        {"is_trivially_copyable<NonTrivDtor>::value", false},
+        {"is_trivially_copyable<int&>::value", false},
+        {"is_trivially_destructible<DeletedDtor>::value", false},
+        {"is_trivially_destructible<int&>::value", true},
+        {"is_trivially_constructible<int, double>::value", true},
+        {"is_trivially_constructible<int&>::value", false},
+        {"is_trivially_default_constructible<int>::value", true},
+        {"is_trivially_default_constructible<AggInit>::value", false},
+        {"is_trivially_copy_constructible<Triv>::value", true},
+        {"is_trivially_move_constructible<Triv>::value", true},
+        {"is_trivially_assignable<int, int>::value", false},
+        {"is_trivially_assignable<int&, int>::value", true},
+        {"is_trivially_assignable<int&, double>::value", true},
+        {"is_trivially_copy_assignable<int>::value", true},
+        {"is_trivially_move_assignable<int>::value", true}
+    };
+    QStringList failures;
+    for (const auto &test : cases) {
+        CppTypeResolver::EvaluationContext evaluation;
+        const QString actual = gccResolver.evaluateConstantValue(
+                QString::fromUtf8(test.expression), {}, {}, evaluation);
+        const QString expected = test.expected ? QStringLiteral("true") : QStringLiteral("false");
+        if (actual != expected)
+            failures.append(QString(test.expression) + " -> " + actual
+                            + " expected " + expected);
+    }
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QChar(10))));
+}
+
+void TestCppTypeResolver::test_type_resolver_type_pack_element()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "template<typename... Ts> using PackElem = __type_pack_element<1, Ts...>;\n"
+                "template<typename... Ts> struct PackBox { using type = __type_pack_element<2, Ts...>; };\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/gcc_type_pack_element.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+
+    const struct {
+        const char *declText;
+        const char *expected;
+    } cases[] = {
+        {"__type_pack_element<0, int, double> a;", "int"},
+        {"__type_pack_element<1, int, double, char> b;", "double"},
+        {"__type_pack_element<2, int, short, const long> c;", "const long"},
+        {"__type_pack_element<1, int*, double*> d;", "double *"},
+        {"PackElem<int, short, double> e;", "short"}
+    };
+    for (const auto &test : cases) {
+        DeclarationInfo declaration;
+        QVERIFY2(parseDeclarationText(QString::fromUtf8(test.declText), declaration), test.declText);
+        const QString actual = gccResolver.resolve(declaration.specifiers.type).toString();
+        QVERIFY2(actual == test.expected,
+                 qPrintable(QString(test.declText) + " -> " + actual + " expected " + test.expected));
+    }
+}
+
+void TestCppTypeResolver::test_type_resolver_array_rank_and_member_fn_ptr()
+{
+    StatementModel model;
+    CppTypeResolver gccResolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp17});
+    const struct {
+        const char *expression;
+        const char *expected;
+    } cases[] = {
+        {"__array_rank(int)", "0"},
+        {"__array_rank(int*)", "0"},
+        {"__array_rank(int[3])", "1"},
+        {"__array_rank(const int[3])", "1"},
+        {"__array_rank(int[2][3])", "2"},
+        {"__array_rank(int[][3])", "2"}
+    };
+    for (const auto &test : cases) {
+        CppTypeResolver::EvaluationContext evaluation;
+        const QString actual = gccResolver.evaluateConstantValue(
+                QString::fromUtf8(test.expression), {}, {}, evaluation);
+        QVERIFY2(actual == test.expected,
+                 qPrintable(QString(test.expression) + " -> " + actual));
+    }
+
+    CppTypeResolver::EvaluationContext evaluation;
+    TypeInfo memberFnPtr = gccResolver.parseTypeText("int (C::*)()", evaluation);
+    QCOMPARE(memberFnPtr.qualifiedName, QString("int"));
+    QCOMPARE(memberFnPtr.derivations.size(), 2);
+    QCOMPARE(memberFnPtr.derivations[0].kind, TypeDerivationKind::MemberPointer);
+    QCOMPARE(memberFnPtr.derivations[0].memberClass, QString("C"));
+    QCOMPARE(memberFnPtr.derivations[1].kind, TypeDerivationKind::Function);
+
+    TypeInfo constMemberFnPtr = gccResolver.parseTypeText("int (C::* const)(double)", evaluation);
+    QCOMPARE(constMemberFnPtr.derivations.size(), 2);
+    QCOMPARE(constMemberFnPtr.derivations[0].kind, TypeDerivationKind::MemberPointer);
+    QVERIFY(constMemberFnPtr.derivations[0].qualifiers.testFlag(TypeQualifier::Const));
+    QCOMPARE(constMemberFnPtr.derivations[1].kind, TypeDerivationKind::Function);
+}
+
 void TestCppTypeResolver::test_type_resolver_expands_base_aliases_and_specializations()
 {
     QVector<DeclarationInfo> declarations;
@@ -1681,7 +2353,7 @@ void TestCppTypeResolver::test_type_resolver_expands_base_aliases_and_specializa
                 "  template<typename T> struct shared_ptr : __shared_ptr_access<T> {};\n"
                 "}\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/base_aliases.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1718,7 +2390,7 @@ void TestCppTypeResolver::test_type_resolver_internal_member_interfaces()
                 "};\n"
                 "struct Derived : public Base { int action(); };\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/resolver_member_interfaces.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1824,7 +2496,7 @@ void TestCppTypeResolver::test_type_resolver_matches_function_specialization_pac
                 "template<typename T, typename U>\n"
                 "T* Function<R(Args...)>::target() { return nullptr; }\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/function_specialization_packs.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -1875,7 +2547,7 @@ void TestCppTypeResolver::test_type_resolver_internal_binding_interfaces()
                 "int overloaded(int);\n"
                 "double overloaded(double);\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/resolver_binding_interfaces.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -2030,7 +2702,7 @@ void TestCppTypeResolver::test_type_resolver_ranks_partial_function_candidates()
                 "void variadic(int count, ...);\n"
                 "struct Logger { void log(int count, ...) const; };\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/resolver_partial_candidates.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -2079,6 +2751,57 @@ void TestCppTypeResolver::test_type_resolver_ranks_partial_function_candidates()
                  memberVariadic, {type("int"), type("double")}).qualifiedName, "void");
 }
 
+void TestCppTypeResolver::test_c_and_cpp_elaborated_type_lookup()
+{
+    for (ParserLanguage language : {ParserLanguage::C, ParserLanguage::CPlusPlus}) {
+        QVector<DeclarationInfo> declarations;
+        QVERIFY(parseSyntaxText(
+                    "typedef struct Node { int value; } Node, *PNode;\n"
+                    "typedef struct Node Other;", declarations));
+        StatementModel model;
+        CppParsingOptions options;
+        options.language = language;
+        CppStatementBuilder builder(model, mTokenizer, options);
+        StatementBuildContext context;
+        context.fileName = language == ParserLanguage::C ? "/tmp/lookup.c" : "/tmp/lookup.cpp";
+        for (const DeclarationInfo &declaration : declarations)
+            builder.build(declaration, context);
+        CppTypeResolver resolver(model, nullptr, options);
+
+        PStatement nodeClass;
+        for (const std::weak_ptr<AbstractStatement> &weak : model.childrenStatements().values("Node")) {
+            PStatement statement = weak.lock();
+            if (statement && statement->kind == StatementKind::Class)
+                nodeClass = statement;
+        }
+        QVERIFY(nodeClass);
+        PStatement ordinaryNode = resolver.findStatement("Node");
+        QVERIFY(ordinaryNode);
+        QCOMPARE(ordinaryNode->kind, language == ParserLanguage::C
+                 ? StatementKind::Typedef : StatementKind::Class);
+
+        DeclarationInfo elaborated;
+        QVERIFY(parseDeclarationText("struct Node value;", elaborated));
+        QCOMPARE(resolver.resolve(elaborated.specifiers.type).declaration.lock(), nodeClass);
+        DeclarationInfo ordinary;
+        QVERIFY(parseDeclarationText("Node value;", ordinary));
+        QCOMPARE(resolver.resolve(ordinary.specifiers.type).declaration.lock(), nodeClass);
+        for (const char *declarationText : {
+                 "const struct Node constValue;",
+                 "struct Node const constValue;",
+                 "const struct Node *constPointer;"}) {
+            DeclarationInfo constElaborated;
+            QVERIFY(parseDeclarationText(declarationText, constElaborated));
+            TypeInfo resolved = resolver.resolve(constElaborated.specifiers.type);
+            QCOMPARE(resolved.declaration.lock(), nodeClass);
+            QVERIFY(resolved.qualifiers.testFlag(TypeQualifier::Const));
+        }
+        DeclarationInfo invalidElaborated;
+        QVERIFY(parseDeclarationText("struct Other value;", invalidElaborated));
+        QVERIFY(!resolver.resolve(invalidElaborated.specifiers.type).declaration.lock());
+    }
+}
+
 void TestCppTypeResolver::test_type_resolver_internal_type_and_lookup_interfaces()
 {
     QVector<DeclarationInfo> declarations;
@@ -2093,7 +2816,7 @@ void TestCppTypeResolver::test_type_resolver_internal_type_and_lookup_interfaces
                 "  template<typename T> struct add_lvalue_reference {};\n"
                 "} }\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/resolver_type_lookup_interfaces.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -2191,7 +2914,7 @@ void TestCppTypeResolver::test_type_resolver_internal_constant_interfaces()
                 "template<bool B> requires (B) int constrained();\n", declarations,
                 CppVersion::Cpp20));
     StatementModel model;
-    CppStatementBuilder builder(model, {CppCompilerType::GCC, CppVersion::Cpp20});
+    CppStatementBuilder builder(model, mTokenizer, {CppCompilerType::GCC, CppVersion::Cpp20});
     StatementBuildContext context;
     context.fileName = "/tmp/resolver_constant_interfaces.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -2308,7 +3031,7 @@ void TestCppTypeResolver::test_type_resolver_matches_alias_patterns_structurally
                 "  template<typename T> using Cycle = Cycle<T>;\n"
                 "} }\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/structural_alias_matching.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -2362,4 +3085,152 @@ void TestCppTypeResolver::test_type_resolver_matches_alias_patterns_structurally
     QCOMPARE(resolver.matchType(resolver.parseTypeText("std::Cycle<int>", evaluation),
                                 integer, {}, bindings, packs, stdScope, evaluation),
              CppTypeResolver::SpecializationMatch::Unknown);
+}
+
+
+void TestCppTypeResolver::test_family_statement_template_pattern_pointer_and_specializations()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "template<typename T> struct Box { using Kind = T; };\n"
+                "template<typename T> struct Box<T*> { using Kind = T*; int partialTag; };\n"
+                "template<> struct Box<int> { using Kind = int; int explicitTag; };\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/family_specializations.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+
+    PStatement primary = findStatement(model.childrenStatements(), "Box");
+    PStatement partial = findStatement(model.childrenStatements(), "Box<T*>");
+    PStatement explicitSpec = findStatement(model.childrenStatements(), "Box<int>");
+    QVERIFY(primary && partial && explicitSpec);
+    auto *primarySt = static_cast<Statement *>(primary.get());
+    auto *partialSt = static_cast<Statement *>(partial.get());
+    auto *explicitSt = static_cast<Statement *>(explicitSpec.get());
+    QVERIFY(!primarySt->templatePattern); // non-specialization -> nullptr PTypeInfo
+    QVERIFY(partialSt->templatePattern);
+    QVERIFY(explicitSt->templatePattern);
+    QCOMPARE(partialSt->templatePattern->qualifiedName, QStringLiteral("Box"));
+    QVERIFY(!explicitSt->templatePattern->templateArguments.isEmpty()
+            || explicitSt->templatePattern->qualifiedName == QStringLiteral("Box"));
+
+    CppTypeResolver resolver(model);
+    auto selectedDeclaration = [&](const QString &declText) {
+        DeclarationInfo variable;
+        if (!parseDeclarationText(declText, variable))
+            return PStatement();
+        return resolver.resolve(variable.specifiers.type).declaration.lock();
+    };
+    // partial/explicit specialization matching goes through PTypeInfo templatePattern
+    QCOMPARE(selectedDeclaration("Box<int*> v;"), partial);
+    QCOMPARE(selectedDeclaration("Box<int> v;"), explicitSpec);
+    QCOMPARE(selectedDeclaration("Box<double> v;"), primary);
+}
+
+void TestCppTypeResolver::test_family_statement_class_and_function_template_constraints()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "template<bool B> requires (B) struct FlagCls { int value; };\n"
+                "template<bool B> requires (B) int tmplFn(B);\n"
+                "template<bool B> int trailFn(bool b) requires (B);\n",
+                declarations, CppVersion::Cpp20));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer, {CppCompilerType::GCC, CppVersion::Cpp20});
+    StatementBuildContext context;
+    context.fileName = "/tmp/family_constraints.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver resolver(model, nullptr, {CppCompilerType::GCC, CppVersion::Cpp20});
+    CppTypeResolver::EvaluationContext evaluation;
+
+    auto bindingsFor = [](const QString &val) {
+        auto frame = std::make_shared<TemplateBindingFrame>();
+        frame->values.insert("B", TemplateArgument::fromConstant(val));
+        return frame;
+    };
+
+    PStatement flagCls = resolver.findStatement("FlagCls");
+    PStatement tmplFn = resolver.findStatement("tmplFn");
+    PStatement trailFn = resolver.findStatement("trailFn");
+    QVERIFY(flagCls && tmplFn && trailFn);
+
+    // class template templateRequiresClause lives on Statement layer
+    QCOMPARE(resolver.constraintsSatisfied(flagCls, bindingsFor("true"), {}, evaluation),
+             ConstraintSatisfaction::Satisfied);
+    QCOMPARE(resolver.constraintsSatisfied(flagCls, bindingsFor("false"), {}, evaluation),
+             ConstraintSatisfaction::Unsatisfied);
+    // function template templateRequiresClause
+    QCOMPARE(resolver.constraintsSatisfied(tmplFn, bindingsFor("true"), {}, evaluation),
+             ConstraintSatisfaction::Satisfied);
+    QCOMPARE(resolver.constraintsSatisfied(tmplFn, bindingsFor("false"), {}, evaluation),
+             ConstraintSatisfaction::Unsatisfied);
+    // callable trailing requiresClause on FunctionStatement
+    QVERIFY(isFunctionStatement(trailFn));
+    QCOMPARE(resolver.constraintsSatisfied(trailFn, bindingsFor("true"), {}, evaluation),
+             ConstraintSatisfaction::Satisfied);
+    QCOMPARE(resolver.constraintsSatisfied(trailFn, bindingsFor("false"), {}, evaluation),
+             ConstraintSatisfaction::Unsatisfied);
+}
+
+void TestCppTypeResolver::test_family_statement_inherited_default_template_arguments()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "template<typename T, typename U = int> struct Fwd;\n"
+                "template<typename T, typename U> struct Fwd { using Second = U; U value; };\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/family_default_args.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver resolver(model);
+
+    DeclarationInfo variable;
+    QVERIFY(parseDeclarationText("Fwd<char> v;", variable));
+    // class template default template argument inherited from forward declaration
+    QCOMPARE(resolver.memberType(variable.specifiers.type, "Second").toString(), QStringLiteral("int"));
+}
+
+void TestCppTypeResolver::test_family_statement_function_typedef_and_pointer_resolution()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "typedef void FnSig(int a, double b);\n"
+                "typedef int (*FnPtr)(char c);\n"
+                "FnSig *fpVar;\n"
+                "FnPtr namedFp;\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/family_fn_typedef.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+
+    // typeInfo derivations and Statement-layer suffix fields are preserved on Typedef/Variable leaves
+    PStatement fpVar = findStatement(model.childrenStatements(), "fpVar");
+    PStatement fnSig = findStatement(model.childrenStatements(), "FnSig");
+    PStatement namedFp = findStatement(model.childrenStatements(), "namedFp");
+    PStatement fnPtr = findStatement(model.childrenStatements(), "FnPtr");
+    QVERIFY(fpVar && fnSig && namedFp && fnPtr);
+
+    auto *fpVarSt = static_cast<Statement *>(fpVar.get());
+    QCOMPARE(fpVar->kind, StatementKind::Variable);
+    QCOMPARE(fpVarSt->typeInfo.toString(), QStringLiteral("FnSig *"));
+    QCOMPARE(fpVarSt->typeInfo.derivations.size(), 1);
+    QCOMPARE(fpVarSt->typeInfo.derivations.first().kind, TypeDerivationKind::Pointer);
+
+    auto *fnPtrSt = static_cast<Statement *>(fnPtr.get());
+    QCOMPARE(fnPtr->kind, StatementKind::Typedef);
+    QVERIFY(fnPtr->properties.testFlag(StatementProperty::FunctionPointer));
+    QCOMPARE(fnPtrSt->normalizedArgs, QStringLiteral("(char)"));
+    QVERIFY(!fnPtrSt->args.isEmpty());
+    QVERIFY(model.childrenStatements(fnPtr).isEmpty());
+    QVERIFY(!isFunctionStatement(fnPtr) && !isFunctionStatement(fpVar));
 }

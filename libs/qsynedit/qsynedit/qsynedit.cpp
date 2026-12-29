@@ -323,12 +323,17 @@ bool QSynEdit::advanceLineSegment(int &line, int &segment) const
     int count = mDocument->count();
     if (count <= 0)
         return false;
+    const bool wordWrap = mOptions.testFlag(EditorOption::WordWrap);
     line = minMax(line, 0, count-1);
     if (lineVisibleForWrap(line)) {
-        segment = minMax(segment, 0, wrapSegmentCount(line)-1);
-        if (segment+1 < wrapSegmentCount(line)) {
-            segment++;
-            return true;
+        if (wordWrap) {
+            segment = minMax(segment, 0, wrapSegmentCount(line)-1);
+            if (segment+1 < wrapSegmentCount(line)) {
+                segment++;
+                return true;
+            }
+        } else {
+            segment = 0;
         }
     }
     // skip folded regions whole instead of stepping through them
@@ -342,7 +347,7 @@ bool QSynEdit::advanceLineSegment(int &line, int &segment) const
     // segment (a hidden line always has its visible fold start above)
     while (!lineVisibleForWrap(line))
         line--;
-    segment = wrapSegmentCount(line)-1;
+    segment = wordWrap ? wrapSegmentCount(line)-1 : 0;
     return false;
 }
 
@@ -351,8 +356,9 @@ bool QSynEdit::retreatLineSegment(int &line, int &segment) const
     int count = mDocument->count();
     if (count <= 0)
         return false;
+    const bool wordWrap = mOptions.testFlag(EditorOption::WordWrap);
     line = minMax(line, 0, count-1);
-    if (lineVisibleForWrap(line)) {
+    if (lineVisibleForWrap(line) && wordWrap) {
         segment = minMax(segment, 0, wrapSegmentCount(line)-1);
         if (segment > 0) {
             segment--;
@@ -363,7 +369,7 @@ bool QSynEdit::retreatLineSegment(int &line, int &segment) const
     int prev = mRowIndex.prevVisibleLine(line);
     if (prev >= 0) {
         line = prev;
-        segment = wrapSegmentCount(prev)-1;
+        segment = wordWrap ? wrapSegmentCount(prev)-1 : 0;
         return true;
     }
     // no visible segment above: keep the position at the first visible
@@ -2218,8 +2224,8 @@ void QSynEdit::selTokenAt(const CharPos &pos)
     QString token;
     PTokenAttribute attr;
     TokenType tokenType;
-    auto isWordChar = [](QChar ch) {
-        return ch == '_' || ch.isLetterOrNumber();
+    auto isWordChar = [this](QChar ch) {
+        return isIdentChar(ch);
     };
     auto isEscapeToken = [](const QString &text) {
         if (text.length() < 2 || !text.startsWith('\\'))
@@ -2816,7 +2822,7 @@ void QSynEdit::expandCollapsedFoldsForChange(const DocumentChange &change)
         if (!block->collapsed || block->unfinished)
             continue;
         CharPos blockBegin{0, block->fromLine};
-        CharPos blockEnd{mDocument->getLine(block->toLine).length(), block->toLine};
+        CharPos blockEnd{(int)mDocument->getLine(block->toLine).length(), block->toLine};
         if (changeEnd < blockBegin || changeBegin > blockEnd)
             continue;
         if (change.wholeLine && change.line <= block->fromLine
@@ -5033,12 +5039,12 @@ void QSynEdit::partialScanCodeBlocks(int fromLine, int reparseToLine)
 
 PCodeBlock QSynEdit::foldStartAtLine(int line) const
 {
-    foreach(const PCodeBlock& range, mCodeBlocks) {
-        if (range->fromLine == line ){
-            return range;
-        } else if (range->fromLine>line)
-            break; // sorted by line. don't bother scanning further
-    }
+    auto it = std::lower_bound(mCodeBlocks.begin(), mCodeBlocks.end(), line,
+        [](const PCodeBlock &block, int lineValue) {
+            return block->fromLine < lineValue;
+        });
+    if (it != mCodeBlocks.end() && (*it)->fromLine == line)
+        return *it;
     return PCodeBlock();
 }
 
@@ -5066,7 +5072,17 @@ PCodeBlock QSynEdit::foldAroundLineEx(int line, bool wantCollapsed, bool acceptF
 
 PCodeBlock QSynEdit::checkFoldRange(const QVector<PCodeBlock> &blocksToCheck, int line, bool wantCollapsed, bool acceptFromLine, bool acceptToLine)
 {
-    foreach(const PCodeBlock &block, blocksToCheck){
+    // blocksToCheck is sorted by fromLine; blocks starting after line cannot match
+    QVector<PCodeBlock>::const_iterator endIt;
+    if (acceptFromLine) {
+        endIt = std::upper_bound(blocksToCheck.begin(), blocksToCheck.end(), line,
+            [](int lineValue, const PCodeBlock &block) { return lineValue < block->fromLine; });
+    } else {
+        endIt = std::lower_bound(blocksToCheck.begin(), blocksToCheck.end(), line,
+            [](const PCodeBlock &block, int lineValue) { return block->fromLine < lineValue; });
+    }
+    for (auto it = blocksToCheck.begin(); it != endIt; ++it) {
+        const PCodeBlock &block = *it;
         if (((block->fromLine < line) || ((block->fromLine <= line) && acceptFromLine)) &&
           ((block->toLine > line) || ((block->toLine >= line) && acceptToLine))) {
             if (block->collapsed == wantCollapsed) {
@@ -6356,6 +6372,19 @@ QString QSynEdit::lineBreak() const
     return mDocument->lineBreak();
 }
 
+NewlineType QSynEdit::getNewlineType() const
+{
+    return mDocument->getNewlineType();
+}
+
+void QSynEdit::setNewlineType(NewlineType type)
+{
+    if (mDocument->getNewlineType() == type)
+        return;
+    mDocument->setNewlineType(type);
+    emit newlineTypeChanged();
+}
+
 bool QSynEdit::useCodeFolding() const
 {
     return mUseCodeFolding && mSyntaxer->supportFolding();
@@ -6913,9 +6942,9 @@ static CharPos positionAfterReplacement(
     int addedLines = replacementLines.size() - 1;
     if (pos.line == match.start.line && pos.ch <= matchEnd.ch) {
         if (replacementLines.size() == 1)
-            return CharPos{match.start.ch + replacementLines.constFirst().size(),
+            return CharPos{match.start.ch + (int)replacementLines.constFirst().size(),
                            match.start.line};
-        return CharPos{replacementLines.constLast().size(),
+        return CharPos{(int)replacementLines.constLast().size(),
                        match.start.line + addedLines};
     }
     if (pos.line == matchEnd.line) {

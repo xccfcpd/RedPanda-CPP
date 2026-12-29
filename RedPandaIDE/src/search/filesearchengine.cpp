@@ -15,9 +15,11 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "filesearchengine.h"
+#include "../utils/file.h"
 #include <QDir>
 #include <QSet>
 #include <QStack>
+#include <qsynedit/document.h>
 #include <qsynedit/searcher/basicsearcher.h>
 #include <qsynedit/searcher/regexsearcher.h>
 
@@ -72,17 +74,22 @@ int FileSearchEngine::searchText(
 
 int FileSearchEngine::searchFile(
         const QString &fileName, const QSynedit::SearchQuery &query,
-        const FileSearchCallbacks &callbacks, const QByteArray &encoding)
+        const FileSearchCallbacks &callbacks, const QByteArray &encoding,
+        QByteArray *realEncodingOut, NewlineType *newlineTypeOut)
 {
     QSynedit::Document document;
     QByteArray realEncoding;
     try {
-        document.loadFromFile(fileName, encoding, realEncoding);
+        loadDocumentWithEncodingHint(document, fileName, encoding, realEncoding);
     } catch (const QSynedit::BinaryFileError &) {
         return 0;
     } catch (const FileError &) {
         return 0;
     }
+    if (realEncodingOut)
+        *realEncodingOut = realEncoding;
+    if (newlineTypeOut)
+        *newlineTypeOut = document.getNewlineType();
     return searchText(fileName, document.content(), query, callbacks);
 }
 
@@ -119,4 +126,18 @@ QList<QFileInfo> FileSearchEngine::collectFiles(
             progress(completed, 0);
     }
     return files;
+}
+
+SearchProgressThrottle::SearchProgressThrottle(qint64 intervalMs)
+    : mIntervalMs(intervalMs)
+{
+}
+
+bool SearchProgressThrottle::shouldUpdateAt(qint64 elapsedMs)
+{
+    if (mHasUpdated && elapsedMs - mLastUpdateMs < mIntervalMs)
+        return false;
+    mLastUpdateMs = elapsedMs;
+    mHasUpdated = true;
+    return true;
 }

@@ -34,6 +34,15 @@
 - `parser/declaration-pattern-baseline.md` — 声明期特化模式范围的 parse/eval 对照。
 - `parser/std-function-eval-baseline.md` — `std::function` 调用与赋值的求值基线、热点和复现方法。
 - `parser/bits-stdcpp-parse-baseline.md` — GCC 15.3 与 Clang 23.1.5 分开测量的 `bits/stdc++.h` 完整解析基线、阶段成本与头文件热点。
+- `parser/declaration-stage-analysis-2026-12-24.md` — Declaration 整数毫秒累计缺陷、纳秒复核后的真实结构、已排除候选及历史结论影响。
+- `parser/incremental-performance-result.md` — GCC 实现对照、分项计时修正及 auto/声明/宏展开增量优化的分阶段验收记录。
+- `parser/parse-hotspots-2026-12-23.md` — 当前完整 Parse 的声明 self-time、预处理器、Tokenizer、Statement/Resolver 热点及分步优化候选。
+- `parser/preprocessor-lazy-tokenization-result.md` — 普通行位置扫描、首个宏后才物化 Token 的 9 轮交替 A/B 与收益边界。
+- `parser/macro-argument-preexpansion-reuse-result.md` — 单次函数宏调用内复用参数预展开结果的调用次数验证及性能持平结论。
+- `parser/scope-build-stack-result.md` — Builder 构建栈传递 parentScopeIndex 的 9 轮交替 A/B、Lambda 顺序修复及 Release/Debug 验收。
+- `parser/resolver-evaluation-cache-result.md` — 空绑定缓存身份与 auto 只读求值缓存的 Parse/Eval 对照、调用次数变化及“性能基本持平”的限制。
+- `parser/statement-ownership-tree-result.md` — 删除全局 Statement 列表的作用域树所有权、两阶段失效、bits 重建正确性与 Parse/Eval 对照。
+- `parser/windows-invalidation-result.md` — windows.h 失效/重扫对照、FileBoundary 返回标记归属修正及 bits Parse 验收。
 - `parser/parse-time-declaration-merge.md` — Parse 阶段声明/定义合并的 9 次对照、Statement 变化与测量脚本。
 - `parser/replay-undef-invalidation-result.md` — Replay undef 恢复、重复失效清理热点及真实 IDE 复测结果。
 - `parser/nonmember-operator-evaluation.md` — 非成员二元运算符求值的 Parse/Eval 对照和模板推导一致性修正。
@@ -44,7 +53,11 @@
 - `problems/problemset-validator-baseline.md` — 大期望输出文件比对基线、场景和运行方法。
 - `problems/problemset-validator-result.md` — 无分配逐行比对的优化结果与限制。
 
-## 5. 关联文档
+## 5. 搜索与重构
+
+- `search/optimization-results.md` — Find References、Find in Files 进度节流、BasicSearcher 与 baseCommand 的 A/B profile 数据、已撤回负优化记录与复现工具。
+
+## 6. 关联文档
 
 - 总体设计：`../design/architecture.md`。
 - QSynEdit 设计：`../design/qsynedit/qsynedit-design.md`。

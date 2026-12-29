@@ -12713,7 +12713,7 @@ void TestQSyneditCpp::test_tab_input_variants()
     options.setFlag(EditorOption::TabsToSpaces, tabsToSpaces);
     mEdit->setOptions(options);
     mEdit->loadContent(prefix + "z");
-    mEdit->setCaretPos(CharPos{prefix.length(), 0});
+    mEdit->setCaretPos(CharPos{(int)prefix.length(), 0});
     mEdit->processCommand(EditCommand::Tab);
 
     QCOMPARE(mEdit->content(), QStringList{expected});
@@ -13080,7 +13080,7 @@ void TestQSyneditCpp::test_tab_input_unicode()
         options.setFlag(EditorOption::TabsToSpaces, true);
         mEdit->setOptions(options);
         mEdit->loadContent(prefix + "z");
-        mEdit->setCaretPos(CharPos{prefix.length(), 0});
+        mEdit->setCaretPos(CharPos{(int)prefix.length(), 0});
         mEdit->processCommand(EditCommand::Tab);
 
         QCOMPARE(mEdit->content(), QStringList{expected});
@@ -13119,7 +13119,7 @@ void TestQSyneditCpp::test_tab_boundaries_font_independent()
 
                 clearContent();
                 mEdit->loadContent(initial);
-                mEdit->setCaretPos(CharPos{prefix.first.length() + spaces.length(), 0});
+                mEdit->setCaretPos(CharPos{(int)prefix.first.length() + (int)spaces.length(), 0});
                 mEdit->processCommand(EditCommand::DeleteLastChar);
                 QCOMPARE(mEdit->content(), QStringList{expected});
                 QCOMPARE(mEdit->caretPos(), CharPos(prefix.first.length(), 0));
@@ -13127,7 +13127,7 @@ void TestQSyneditCpp::test_tab_boundaries_font_independent()
                 QString deletePrefix = prefix.first.repeated(tabSize / prefix.second);
                 clearContent();
                 mEdit->loadContent(deletePrefix + spaces + "z");
-                mEdit->setCaretPos(CharPos{deletePrefix.length(), 0});
+                mEdit->setCaretPos(CharPos{(int)deletePrefix.length(), 0});
                 mEdit->processCommand(EditCommand::DeleteChar);
                 QCOMPARE(mEdit->content(), QStringList{deletePrefix + "z"});
                 QCOMPARE(mEdit->caretPos(), CharPos(deletePrefix.length(), 0));

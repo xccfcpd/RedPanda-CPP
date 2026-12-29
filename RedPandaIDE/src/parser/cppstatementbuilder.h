@@ -18,12 +18,14 @@
 #define CPPSTATEMENTBUILDER_H
 
 #include "cppexpressionevaluator.h"
+#include "preprocessedtoken.h"
 
 struct StatementBuildContext {
     QString fileName;
     QString boundaryAncestor;
     ParsedFileInfo *fileInfo = nullptr;
     PStatement parentScope;
+    int parentScopeIndex = -1;
     StatementScope scope = StatementScope::Global;
     StatementAccessibility accessibility = StatementAccessibility::None;
     bool inProject = false;
@@ -33,8 +35,10 @@ struct StatementBuildContext {
 class CppStatementBuilder
 {
 public:
-    explicit CppStatementBuilder(StatementModel &model,
-                                 const CppEvaluationOptions &options = {});
+    explicit CppStatementBuilder(StatementModel &model, const CppTokenizer &tokenizer,
+                                 const CppParsingOptions &options = {});
+    explicit CppStatementBuilder(StatementModel &model, const QVector<PreprocessedToken> &tokens,
+                                 const CppParsingOptions &options = {});
 
     QList<std::weak_ptr<AbstractStatement>> build(const DeclarationInfo &declaration,
                                           const StatementBuildContext &context);
@@ -69,17 +73,35 @@ private:
                      const StatementBuildContext &context) const;
     TypeInfo deduceAutoType(TypeInfo initializerType, const DeclaratorInfo &declarator,
                             const DeclSpecifierInfo &specifiers) const;
+    EvalResult evaluateTokens(const TokenRange &expressionTokens,
+                              const PStatement &evaluationContext,
+                              CppTypeResolver::EvaluationContext &evaluation) const;
+    TypeInfo deduceStructuredBindingType(const DeclarationInfo &declaration,
+                                         const DeclaratorInfo &declarator,
+                                         const PStatement &contextScope) const;
+    void collectDeductionGuide(const DeclarationInfo &declaration,
+                               const DeclaratorInfo &declarator,
+                               const StatementBuildContext &context);
+    TypeInfo deduceClassTemplateType(const PStatement &classStatement,
+                                     const TokenRange &initializerTokens,
+                                     const PStatement &contextScope) const;
+    QVector<TypeInfo> evaluateInitializerArgumentTypes(
+            const TokenRange &tokens, const PStatement &contextScope,
+            CppTypeResolver::EvaluationContext &evaluation) const;
     void buildLambdas(const QVector<std::shared_ptr<LambdaInfo>> &lambdas,
                       const StatementBuildContext &context);
     void buildChildren(const DeclarationInfo &declaration,
                        const StatementBuildContext &context,
-                       const PStatement &parent);
+                       const PStatement &parent, int parentScopeIndex);
     void createInlineAliases(const PStatement &statement,
                              const StatementBuildContext &context);
     void createInlineAliasesForChildren(const PStatement &nameSpace,
                                         const StatementBuildContext &context);
 
     StatementModel &mModel;
+    const CppTokenizer *mTokenizer = nullptr;
+    const QVector<PreprocessedToken> *mSessionTokens = nullptr;
+    CppParsingOptions mOptions;
     CppTypeResolver mTypeResolver;
     TypeOperationRegistry mTypeOperations;
     CppExpressionEvaluator mExpressionEvaluator;

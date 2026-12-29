@@ -15,6 +15,54 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "typeoperationregistry.h"
+#include <optional>
+#include <memory>
+
+namespace {
+
+bool containsUnboundIdentifier(const QString &expression, const QSet<QString> &unboundNames)
+{
+    for (const QString &name : unboundNames) {
+        if (name.isEmpty())
+            continue;
+        int pos = 0;
+        while ((pos = expression.indexOf(name, pos)) >= 0) {
+            auto isIdChar = [](QChar ch) { return ch.isLetterOrNumber() || ch == QLatin1Char('_'); };
+            const bool leftOk = pos == 0 || !isIdChar(expression.at(pos - 1));
+            const int after = pos + name.size();
+            const bool rightOk = after >= expression.size() || !isIdChar(expression.at(after));
+            if (leftOk && rightOk)
+                return true;
+            pos = after;
+        }
+    }
+    return false;
+}
+
+bool isConcreteCtadArgument(const TemplateArgument &arg,
+                            const QSet<QString> &unboundNames);
+
+bool isConcreteCtadType(const TypeInfo &type, const QSet<QString> &unboundNames)
+{
+    if (type.qualifiedName.isEmpty() || unboundNames.contains(type.qualifiedName))
+        return false;
+    for (const TemplateArgument &arg : type.templateArguments) {
+        if (!isConcreteCtadArgument(arg, unboundNames))
+            return false;
+    }
+    return true;
+}
+
+bool isConcreteCtadArgument(const TemplateArgument &arg,
+                            const QSet<QString> &unboundNames)
+{
+    if (arg.kind == TemplateArgumentKind::Type)
+        return arg.type && isConcreteCtadType(*arg.type, unboundNames);
+    return !arg.constantExpression.isEmpty()
+            && !containsUnboundIdentifier(arg.constantExpression, unboundNames);
+}
+
+} // namespace
 
 TypeOperationRegistry::TypeOperationRegistry(const CppTypeResolver &resolver)
     : mResolver(resolver)
@@ -88,6 +136,45 @@ TypeInfo TypeOperationRegistry::invokeResult(
     }
     if (arguments.isEmpty() && callable.qualifiedName == "std::ranges::join_fn")
         return makeView("std::ranges::join_closure", {}, evaluation);
+    const int fnIndex = functionCallDerivationIndex(callable);
+    if (fnIndex >= 0) {
+        const TypeDerivation &fn = callable.derivations[fnIndex];
+        const int parameterCount = fn.parameters.count();
+        bool variadic = fn.functionProperties.testFlag(FunctionProperty::Variadic);
+        bool parameterPack = false;
+        for (const ParameterInfo &parameter : fn.parameters)
+            parameterPack |= parameter.parameterPack;
+        int requiredCount = parameterCount;
+        while (requiredCount > 0
+               && !fn.parameters[requiredCount - 1].defaultArgumentText.isEmpty()) {
+            --requiredCount;
+        }
+        if (parameterPack)
+            requiredCount = qMin(requiredCount, parameterCount - 1);
+        if (arguments.count() < requiredCount
+                || (!variadic && !parameterPack && arguments.count() > parameterCount)) {
+            return {};
+        }
+        std::optional<CppTypeResolver::EvaluationContext> localEvaluation;
+        if (!evaluation)
+            localEvaluation.emplace();
+        CppTypeResolver::EvaluationContext &eval = evaluation ? *evaluation : *localEvaluation;
+        PTemplateBindingFrame bindings = std::make_shared<TemplateBindingFrame>();
+        const int checkCount = qMin(parameterCount, arguments.count());
+        for (int i = 0; i < checkCount; ++i) {
+            if (!fn.parameters[i].type)
+                continue;
+            TypeInfo resolvedParam;
+            if (mResolver.classifyArgumentConversion(
+                        *fn.parameters[i].type, arguments[i], bindings, PStatement(),
+                        eval, resolvedParam) == CppTypeResolver::ArgumentConversion::NoMatch) {
+                return {};
+            }
+        }
+        TypeInfo result = callable;
+        result.derivations.remove(0, fnIndex + 1);
+        return result;
+    }
     MemberEvalResult result = mResolver.invokeMember(callable, "operator()", arguments, evaluation);
     if (invocation)
         *invocation = result.invocation;
@@ -213,6 +300,45 @@ TypeInfo TypeOperationRegistry::tupleElement(
     const TemplateArgument &argument = resolved.templateArguments[index];
     return argument.kind == TemplateArgumentKind::Type && argument.type
             ? *argument.type : TypeInfo();
+}
+
+TypeInfo TypeOperationRegistry::deducedClassTemplateType(
+        const QList<PStatement> &guideCandidates, const QVector<TypeInfo> &arguments,
+        CppTypeResolver::EvaluationContext *evaluation) const
+{
+    if (guideCandidates.isEmpty() || arguments.isEmpty())
+        return {};
+    std::optional<CppTypeResolver::EvaluationContext> localEvaluation;
+    if (!evaluation)
+        localEvaluation.emplace();
+    CppTypeResolver::EvaluationContext &eval = evaluation ? *evaluation : *localEvaluation;
+    for (const PStatement &guide : guideCandidates) {
+        if (!isFunctionStatement(guide))
+            return {};
+        auto *fn = static_cast<FunctionStatement *>(guide.get());
+        if (fn->typeInfo.qualifiedName.isEmpty()) {
+            if (fn->trailingReturnType.isEmpty())
+                return {};
+            fn->typeInfo = mResolver.parseTypeText(fn->trailingReturnType, eval, true);
+            fn->trailingReturnType.clear();
+        }
+        if (fn->typeInfo.qualifiedName.isEmpty())
+            return {};
+    }
+    QSet<QString> unboundNames;
+    for (const PStatement &guide : guideCandidates) {
+        for (const TemplateParameterInfo &tp : static_cast<const Statement *>(guide.get())->templateParameters)
+            unboundNames.insert(tp.name);
+    }
+    ClassInstance instance;
+    TypeInfo type = mResolver.invokeFunctionCandidates(
+                guideCandidates, arguments, {}, &eval, &instance, {}, nullptr);
+    if (type.qualifiedName.isEmpty() || instance.type.qualifiedName.isEmpty())
+        return {};
+    if (instance.type.templateArguments.isEmpty()
+            || !isConcreteCtadType(instance.type, unboundNames))
+        return {};
+    return instance.type;
 }
 
 TypeInfo TypeOperationRegistry::valueFromReference(TypeInfo type) const

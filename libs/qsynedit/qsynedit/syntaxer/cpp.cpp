@@ -17,6 +17,7 @@
 #include "cpp.h"
 #include "../constants.h"
 #include "qt_utils/utils.h"
+#include "../cppidentifier.h"
 
 #include <QFont>
 #include <QDebug>
@@ -35,6 +36,62 @@ static const QSet<QString> CppStatementKeyWords {
     "while",
     "do"
 };
+
+namespace {
+enum class KeywordKind : quint8 {
+    Regular,
+    Statement,
+    Else,
+    If
+};
+
+struct KeywordSlot {
+    quint32 hash = 0;
+    QString word;
+    KeywordKind kind = KeywordKind::Regular;
+};
+
+quint32 sliceHash(QStringView view)
+{
+    return static_cast<quint32>(qHashBits(view.data(), static_cast<size_t>(view.size()) * sizeof(QChar)));
+}
+
+const QVector<KeywordSlot> &keywordHashTable()
+{
+    static const QVector<KeywordSlot> table = []() {
+        QVector<KeywordSlot> t(512);
+        for (const QString &keyword : CppSyntaxer::Keywords) {
+            quint32 h = sliceHash(keyword);
+            int pos = static_cast<int>(h & 511);
+            while (!t[pos].word.isEmpty())
+                pos = (pos + 1) & 511;
+            t[pos].hash = h;
+            t[pos].word = keyword;
+            if (keyword == QLatin1String("else"))
+                t[pos].kind = KeywordKind::Else;
+            else if (keyword == QLatin1String("if"))
+                t[pos].kind = KeywordKind::If;
+            else if (CppStatementKeyWords.contains(keyword))
+                t[pos].kind = KeywordKind::Statement;
+        }
+        return t;
+    }();
+    return table;
+}
+
+const KeywordSlot *findKeywordSlot(QStringView view)
+{
+    const QVector<KeywordSlot> &table = keywordHashTable();
+    const quint32 h = sliceHash(view);
+    int pos = static_cast<int>(h & 511);
+    while (!table[pos].word.isEmpty()) {
+        if (table[pos].hash == h && QStringView(table[pos].word) == view)
+            return &table[pos];
+        pos = (pos + 1) & 511;
+    }
+    return nullptr;
+}
+}
 const QSet<QString> CppSyntaxer::ValidIntegerSuffixes {
     "u",
     "ll",
@@ -464,7 +521,7 @@ void CppSyntaxer::procDirective()
     int directiveStart = mRun;
     while (mRun < mLineSize && isIdentChar(mLine[mRun]))
         mRun+=1;
-    QStringView directive(mLine.constData() + directiveStart, mRun - directiveStart);
+    QStringView directive(mLine + directiveStart, mRun - directiveStart);
     if (directive == QStringView(u"define")) {
         mRange.state = RangeState::rsDefineIdentifier;
     } else {
@@ -495,8 +552,12 @@ void CppSyntaxer::procDefineIdent()
 {
     mTokenId = TokenId::Identifier;
 
-    while(mRun < mLineSize && isIdentChar(mLine[mRun]))
-        mRun++;
+    while (mRun < mLineSize) {
+        int length = cppIdPartCodePointLen(mLine + mRun);
+        if (length == 0)
+            break;
+        mRun += length;
+    }
 
     if (mRun<mLineSize)
         mRange.state = RangeState::rsDefineRemaining;
@@ -593,29 +654,37 @@ void CppSyntaxer::procGreater()
 
 void CppSyntaxer::procIdentifier()
 {
+    const int startCh = mRun;
     int wordEnd = mRun;
-    while (wordEnd<mLineSize && isIdentChar(mLine[wordEnd])) {
-        wordEnd+=1;
+    while (wordEnd < mLineSize) {
+        int length = cppIdPartCodePointLen(mLine + wordEnd);
+        if (length == 0)
+            break;
+        wordEnd += length;
     }
-    QString word = mLine.mid(mRun,wordEnd-mRun);
-    mRun=wordEnd;
-    if (isKeyword(word)) {
+    const QStringView wordView(mLine + startCh, wordEnd - startCh);
+    mRun = wordEnd;
+    const KeywordSlot *kwSlot = findKeywordSlot(wordView);
+    bool keyword = (kwSlot != nullptr);
+    if (!keyword && !mCustomKeywordIndex.isEmpty())
+        keyword = mCustomKeywordIndex.contains(wordView);
+    if (keyword) {
         mTokenId = TokenId::Keyword;
-        if (CppStatementKeyWords.contains(word)) {
-            if (word == "else") {
+        if (kwSlot) {
+            if (kwSlot->kind == KeywordKind::Else) {
                 if (!mRange.ancestorsForIf.isEmpty()) {
                     if (mRange.ancestorsForIf.first() != IF_NO_PARENT)
                         pushIndents(IndentType::Statement, mRange.ancestorsForIf.first(), "");
                     mRange.ancestorsForIf.pop_front();
                 }
-                pushIndents(IndentType::Statement, mLineSeq, word);
-            } else if (word == "if" && mLastKeyword == "else") {
-                mRange.indents.last().keyword = "if";
-            } else  {
-                pushIndents(IndentType::Statement, mLineSeq, word);
+                pushIndents(IndentType::Statement, mLineSeq, kwSlot->word);
+            } else if (kwSlot->kind == KeywordKind::If && mLastKeywordIsElse) {
+                mRange.indents.last().keyword = kwSlot->word;
+            } else if (kwSlot->kind != KeywordKind::Regular) {
+                pushIndents(IndentType::Statement, mLineSeq, kwSlot->word);
             }
         }
-    } else if (mRange.inAttribute && StandardAttributes.contains(word)) {
+    } else if (mRange.inAttribute && StandardAttributes.contains(wordView.toString())) {
         mTokenId = TokenId::Keyword;
     } else {
         mTokenId = TokenId::Identifier;
@@ -907,7 +976,7 @@ void CppSyntaxer::procIntegerSuffix()
         }
     }
     if (i>mRun) {
-        QString s=mLine.mid(mRun,i-mRun).toLower();
+        const QString s = QString(mLine + mRun, i - mRun).toLower();
         if (ValidIntegerSuffixes.contains(s)) {
             mRun=i;
         }
@@ -995,7 +1064,7 @@ void CppSyntaxer::procRawString()
             }
             if (mLine[mRun].unicode()=='(') {
                 mRange.state = RangeState::rsRawStringNotEscaping;
-                mRange.initialDCharSeq = mLine.mid(delimiterStart, mRun - delimiterStart);
+                mRange.initialDCharSeq = QString(mLine + delimiterStart, mRun - delimiterStart);
                 mTokenId = TokenId::RawStringStart;
                 mRun++;
                 return;
@@ -1012,7 +1081,7 @@ void CppSyntaxer::procRawString()
             case ')': {
                 int delimiterLength = mRange.initialDCharSeq.length();
                 if (mRun+delimiterLength+1<mLineSize
-                        && QStringView(mLine.constData() + mRun + 1, delimiterLength)
+                        && QStringView(mLine + mRun + 1, delimiterLength)
                             == QStringView(mRange.initialDCharSeq)
                         && mLine[mRun+1+delimiterLength] == '\"') {
                     if (mRun==mTokenPos) {
@@ -1038,7 +1107,7 @@ void CppSyntaxer::procRoundClose()
     mTokenId = TokenId::Symbol;
     mRange.parenthesisLevel--;
     if (mRange.parenthesisLevel<0) {
-        qDebug()<<mLineNumber<<mLine<<"CppSyntaxer::procRoundClose() : parenthesis level < 0 ";
+        qDebug()<<mLineNumber<<mLineString<<"CppSyntaxer::procRoundClose() : parenthesis level < 0 ";
         mRange.parenthesisLevel=0;
     }
     popIndents(IndentType::Parenthesis);
@@ -1286,7 +1355,7 @@ int CppSyntaxer::stringFormatSpecifierEnd(int start) const
             consumeDigits();
         }
     }
-    QStringView remaining(mLine.constData() + i, mLineSize - i);
+    QStringView remaining(mLine + i, mLineSize - i);
     if (remaining.startsWith(QStringView(u"hh"))
             || remaining.startsWith(QStringView(u"ll"))
             || remaining.startsWith(QStringView(u"I32"))
@@ -1308,9 +1377,13 @@ void CppSyntaxer::procString() {
         mRun++;
         mRange.state = RangeState::rsUnknown;
         return;
-    } else if (isIdentStartChar(mLine[mRun])) {
-        while (mRun < mLineSize && isIdentChar(mLine[mRun]))
-            mRun++;
+    } else if (cppIdStartCodePointLen(mLine + mRun) > 0) {
+        while (mRun < mLineSize) {
+            int length = cppIdPartCodePointLen(mLine + mRun);
+            if (length == 0)
+                break;
+            mRun += length;
+        }
         return;
     }
     int formatEnd = stringFormatSpecifierEnd(mRun);
@@ -1332,7 +1405,7 @@ void CppSyntaxer::procString() {
             }
         } else if (mLine[mRun]=='%' && stringFormatSpecifierEnd(mRun) > mRun) {
             return;
-        } else if (isIdentStartChar(mLine[mRun])) {
+        } else if (cppIdStartCodePointLen(mLine + mRun) > 0) {
             return;
         }
         mRun+=1;
@@ -1475,7 +1548,7 @@ void CppSyntaxer::processChar()
             procXor();
             break;
         default:
-            if (isIdentStartChar(mLine[mRun])) {
+            if (cppIdStartCodePointLen(mLine + mRun) > 0) {
                 procIdentifier();
             } else {
                 procUnknown();
@@ -1557,7 +1630,7 @@ PSyntaxer CppSyntaxer::createInstance() const
 {
     auto result = std::make_shared<CppSyntaxer>();
     copySettingsTo(result.get());
-    result->mCustomTypeKeywords = mCustomTypeKeywords;
+    result->setCustomTypeKeywords(mCustomTypeKeywords);
     result->mHandleLastBackSlash = mHandleLastBackSlash;
     return result;
 }
@@ -1570,6 +1643,9 @@ const QSet<QString> &CppSyntaxer::customTypeKeywords() const
 void CppSyntaxer::setCustomTypeKeywords(const QSet<QString> &newCustomTypeKeywords)
 {
     mCustomTypeKeywords = newCustomTypeKeywords;
+    mCustomKeywordIndex.clear();
+    for (const QString &key : mCustomTypeKeywords)
+        mCustomKeywordIndex.insert(key, 0);
 }
 
 bool CppSyntaxer::supportBraceLevel() const
@@ -1632,15 +1708,30 @@ QString CppSyntaxer::getToken() const
         if (mRun<mPrevLineLastTokenSize)
             return "";
         else if (mTokenPos<mPrevLineLastTokenSize)
-            return mLine.mid(mPrevLineLastTokenSize, mRun - mPrevLineLastTokenSize);
+            return QString(mLine + mPrevLineLastTokenSize, mRun - mPrevLineLastTokenSize);
         else
-            return mLine.mid(mTokenPos,mRun-mTokenPos);
+            return QString(mLine + mTokenPos, mRun - mTokenPos);
     case ProcessStage::LastBackSlash:
         return "\\";
     case ProcessStage::SpacesAfterLastSlash:
         return mSpacesAfterLastBackSlash;
     }
     return QString();
+}
+
+int CppSyntaxer::getTokenLen() const
+{
+    switch (mProcessStage) {
+    case ProcessStage::Normal: {
+        int start = mTokenPos > mPrevLineLastTokenSize ? mTokenPos : mPrevLineLastTokenSize;
+        return mRun > start ? mRun - start : 0;
+    }
+    case ProcessStage::LastBackSlash:
+        return 1;
+    case ProcessStage::SpacesAfterLastSlash:
+        return mSpacesAfterLastBackSlash.length();
+    }
+    return 0;
 }
 
 const PTokenAttribute &CppSyntaxer::getTokenAttribute() const
@@ -1845,10 +1936,13 @@ void CppSyntaxer::next()
             }
         }
     } while (mTokenId!=TokenId::Null && mRun<=mTokenPos);
-    if (mTokenId == TokenId::Keyword)
-        mLastKeyword = getToken();
-    else if (mTokenId != TokenId::Space)
-        mLastKeyword = "";
+    if (mTokenId == TokenId::Keyword) {
+        const int start = mTokenPos > mPrevLineLastTokenSize ? mTokenPos : mPrevLineLastTokenSize;
+        mLastKeywordIsElse = (mProcessStage == ProcessStage::Normal && mRun - start == 4
+                              && QStringView(mLine + start, 4) == QLatin1String("else"));
+    } else if (mTokenId != TokenId::Space) {
+        mLastKeywordIsElse = false;
+    }
     if (mMergeWithNextLine && mRun >= mLineSize && mProcessStage==ProcessStage::Normal) {
         mRange.lastToken = getToken();
     }
@@ -1866,11 +1960,11 @@ void CppSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSeq
     mRange.blockEvents.clear();
 
     mRange.hasTrailingSpaces = false;
-    mLastKeyword="";
+    mLastKeywordIsElse = false;
 
     mMergeWithNextLine = false;
     mSpacesAfterLastBackSlash = "";
-    mLine = newLine;
+    mLineString = newLine;
     if (mHandleLastBackSlash) {
         int i=newLine.length()-1;
         while (i>=0 && isSpaceChar(newLine[i])) {
@@ -1879,13 +1973,13 @@ void CppSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSeq
         if (i>=0 && newLine[i]=='\\') {
             mMergeWithNextLine = true;
             mSpacesAfterLastBackSlash = newLine.mid(i+1);
-            mLine = newLine.left(i);
+            mLineString = newLine.left(i);
         }
     }
     bool mergeWithPrevLine = mRange.mergeWithNextLine;
     if (mergeWithPrevLine) {
         mRange.state = mRange.stateBeforeLastToken;
-        mLine = mRange.lastToken + mLine;
+        mLineString = mRange.lastToken + mLineString;
         mPrevLineLastTokenSize = mRange.lastToken.length();
     } else {
         if ((mRange.state == RangeState::rsString)
@@ -1899,7 +1993,8 @@ void CppSyntaxer::setLine(int lineNumber, const QString &newLine, size_t lineSeq
             mRange.state=RangeState::rsUnknown;
         mPrevLineLastTokenSize = 0;
     }
-    mLineSize = mLine.size();
+    mLineSize = mLineString.size();
+    mLine = getNullTerminatedStringData(mLineString);
     mRange.lastToken = "";
     mRange.mergeWithNextLine = mMergeWithNextLine;
     mRange.stateBeforeLastToken = RangeState::rsUnknown;
@@ -1972,12 +2067,12 @@ PSyntaxState CppSyntaxer::getState() const
 
 bool CppSyntaxer::isIdentChar(const QChar &ch) const
 {
-    return ch=='_' || ch.isDigit() || ch.isLetter();
+    return isCppIdPartChar(ch);
 }
 
 bool CppSyntaxer::isIdentStartChar(const QChar &ch) const
 {
-    return ch=='_' || ch.isLetter();
+    return isCppIdStartChar(ch);
 }
 
 QSet<QString> CppSyntaxer::keywords() const

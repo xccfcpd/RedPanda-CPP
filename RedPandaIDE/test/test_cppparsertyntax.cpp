@@ -2,6 +2,29 @@
 #include <QTemporaryDir>
 #include "test_cppparsertyntax.h"
 
+Q_DECLARE_METATYPE(StatementKind)
+
+void TestCppParserSyntax::test_identifier_syntax()
+{
+    parseSyntaxResource(mParser, "identifiers.cpp");
+    auto check = [&](const QString &name, StatementKind kind) {
+        PStatement statement = mParser->findStatement(name);
+        QVERIFY2(statement, qPrintable(name));
+        QCOMPARE(statement->kind, kind);
+    };
+    check("$tagState", StatementKind::EnumType);
+    check("$State", StatementKind::Typedef);
+    check("$idle", StatementKind::Enum);
+    check("变量", StatementKind::Enum);
+    check("$value", StatementKind::Variable);
+    check("变量值", StatementKind::Variable);
+    check("$get$value", StatementKind::Function);
+    check(QString::fromUcs4(U"\U00010400") + "value", StatementKind::Variable);
+    QVERIFY(mParser->findStatement(QString::fromUtf8("a\xCC\x81")));
+    QVERIFY(mParser->findStatement(QString(QChar(0x2118)) + "value"));
+    QVERIFY(mParser->findStatement(QString::fromUtf8("a\xC2\xB7value")));
+}
+
 void TestCppParserSyntax::test_cppreference_declarator_syntax()
 {
     parseSyntaxResource(mParser, "declarators.cpp");
@@ -56,7 +79,12 @@ void TestCppParserSyntax::test_cppreference_class_syntax()
              "S::NORTH", "S::NestedS", "S::NestedS::s", "S::d5", "S::d6",
              "S::value_type", "S::pointer_type", "M::M", "M::operator()",
              "Base::d", "Derived::d", "MemberTemplates::f",
-             "MemberTemplates::NestedS", "MemberTemplates::NestedS::s"}) {
+             "MemberTemplates::NestedS", "MemberTemplates::NestedS::s",
+             "ElaboratedNode::value", "ElaboratedNode::next", "elaboratedValue",
+             "TypedefNode", "TypedefNode::value", "TypedefNode::next", "PTypedefNode",
+             "ForwardTypedef", "TypedefUnion", "TypedefUnion::value",
+             "TypedefEnum", "TypedefEnumerator", "UsingElaboratedNode",
+             "UsingElaboratedNode::value"}) {
         QVERIFY2(mParser->findStatement(QString::fromLatin1(name)), name);
     }
 }
@@ -101,44 +129,44 @@ void TestCppParserSyntax::test_cppreference_lambda_syntax()
 {
     QString file = parseSyntaxResource(mParser, "lambdas.cpp");
     QVERIFY(mParser->findStatement("main"));
-    QCOMPARE(mParser->findStatementOf(file, "x", 5)->definition.range.start.line, 5);
+    QCOMPARE(mParser->findStatementOf(file, "x", 5, 0)->definition.range.start.line, 5);
     for (const char *name : {"x", "simple", "func1", "func2",
                              "nth_fibonacci", "generic", "y"}) {
-        QVERIFY2(mParser->findStatementOf(file, QString::fromLatin1(name), 5), name);
+        QVERIFY2(mParser->findStatementOf(file, QString::fromLatin1(name), 5, 0), name);
     }
-    QCOMPARE(mParser->findStatementOf(file, "func1", 5)->kind, StatementKind::Variable);
-    QCOMPARE(mParser->findStatementOf(file, "generic", 5)->kind, StatementKind::Variable);
+    QCOMPARE(mParser->findStatementOf(file, "func1", 5, 0)->kind, StatementKind::Variable);
+    QCOMPARE(mParser->findStatementOf(file, "generic", 5, 0)->kind, StatementKind::Variable);
 }
 
 void TestCppParserSyntax::test_cppreference_structured_binding_syntax()
 {
     QString file = parseSyntaxResource(mParser, "structured_bindings.cpp");
     QVERIFY(mParser->findStatement("main"));
-    QVERIFY(mParser->findStatementOf(file, "myset", 6));
-    QCOMPARE(mParser->findStatementOf(file, "myset", 6)->definition.range.start.line, 6);
-    QVERIFY(mParser->findStatementOf(file, "iter", 8));
-    QVERIFY(mParser->findStatementOf(file, "success", 8));
-    QVERIFY(mParser->findStatementOf(file, "BitFields", 12));
+    QVERIFY(mParser->findStatementOf(file, "myset", 6, 0));
+    QCOMPARE(mParser->findStatementOf(file, "myset", 6, 0)->definition.range.start.line, 6);
+    QVERIFY(mParser->findStatementOf(file, "iter", 8, 8));
+    QVERIFY(mParser->findStatementOf(file, "success", 8, 8));
+    QVERIFY(mParser->findStatementOf(file, "BitFields", 12, 0));
     for (const char *name : {"b", "d", "p", "q"}) {
-        QVERIFY2(mParser->findStatementOf(file, QString::fromLatin1(name), 18), name);
+        QVERIFY2(mParser->findStatementOf(file, QString::fromLatin1(name), 18, 0), name);
     }
-    QVERIFY(mParser->findStatementOf(file, "s", 26));
+    QVERIFY(mParser->findStatementOf(file, "s", 26, 0));
 }
 
 void TestCppParserSyntax::test_cppreference_range_for_syntax()
 {
     QString file = parseSyntaxResource(mParser, "range_for.cpp");
     QVERIFY(mParser->findStatement("main"));
-    QVERIFY(mParser->findStatementOf(file, "v", 5));
-    QVERIFY(mParser->findStatementOf(file, "cv", 11));
-    QVERIFY(mParser->findStatementOf(file, "a", 16));
-    QVERIFY(mParser->findStatementOf(file, "i", 7));
-    QVERIFY(mParser->findStatementOf(file, "n", 14));
-    QVERIFY(mParser->findStatementOf(file, "elem_t", 23));
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(mParser->findStatementOf(file, "v", 5))->typeInfo.qualifiedNameText,
+    QVERIFY(mParser->findStatementOf(file, "v", 5, 0));
+    QVERIFY(mParser->findStatementOf(file, "cv", 11, 0));
+    QVERIFY(mParser->findStatementOf(file, "a", 16, 0));
+    QVERIFY(mParser->findStatementOf(file, "i", 7, 8));
+    QVERIFY(mParser->findStatementOf(file, "n", 14, 8));
+    QVERIFY(mParser->findStatementOf(file, "elem_t", 23, 8));
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(mParser->findStatementOf(file, "v", 5, 0))->typeInfo.qualifiedNameText,
              "std::vector<int>");
-    QCOMPARE(statementType(mParser->findStatementOf(file, "v", 5)), "std::vector<int>");
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(mParser->findStatementOf(file, "a", 16))->args, "[]");
+    QCOMPARE(statementType(mParser->findStatementOf(file, "v", 5, 0)), "std::vector<int>");
+    QCOMPARE(std::dynamic_pointer_cast<Statement>(mParser->findStatementOf(file, "a", 16, 0))->args, "[]");
 }
 
 void TestCppParserSyntax::test_gnu_attributes_before_function_declarations()
@@ -178,59 +206,59 @@ void TestCppParserSyntax::test_gnu_declaration_extensions_data()
     QTest::addColumn<QString>("declaration");
     QTest::addColumn<QString>("symbol");
     QTest::addColumn<QString>("expectedType");
-    QTest::addColumn<int>("expectedKind");
+    QTest::addColumn<StatementKind>("expectedKind");
     QTest::addColumn<bool>("expectedInline");
     QTest::addColumn<bool>("expectedVolatile");
     QTest::addColumn<bool>("clangOnly");
 
     QTest::newRow("inline-long")
             << "__inline__ int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << true << false << false;
+            << StatementKind::Function << true << false << false;
     QTest::newRow("inline-short")
             << "__inline int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << true << false << false;
+            << StatementKind::Function << true << false << false;
     QTest::newRow("volatile")
             << "__volatile__ int value;" << "value" << "volatile int"
-            << static_cast<int>(StatementKind::Variable) << false << true << false;
+            << StatementKind::Variable << false << true << false;
     QTest::newRow("decltype-standard-control")
             << "decltype(1) inferred;" << "inferred" << "int"
-            << static_cast<int>(StatementKind::Variable) << false << false << false;
+            << StatementKind::Variable << false << false << false;
     QTest::newRow("typeof")
             << "__typeof__(1) inferred;" << "inferred" << "int"
-            << static_cast<int>(StatementKind::Variable) << false << false << false;
+            << StatementKind::Variable << false << false << false;
     QTest::newRow("typeof-short")
             << "__typeof(1) inferred;" << "inferred" << "int"
-            << static_cast<int>(StatementKind::Variable) << false << false << false;
+            << StatementKind::Variable << false << false << false;
     QTest::newRow("declspec")
             << "__declspec(noinline) int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << false << false << false;
+            << StatementKind::Function << false << false << false;
     QTest::newRow("cdecl")
             << "__cdecl int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << false << false << false;
+            << StatementKind::Function << false << false << false;
     QTest::newRow("stdcall")
             << "__stdcall int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << false << false << false;
+            << StatementKind::Function << false << false << false;
     QTest::newRow("thiscall")
             << "__thiscall int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << false << false << false;
+            << StatementKind::Function << false << false << false;
     QTest::newRow("fastcall")
             << "__fastcall int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << false << false << false;
+            << StatementKind::Function << false << false << false;
     QTest::newRow("vectorcall")
             << "__vectorcall int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << false << false << true;
+            << StatementKind::Function << false << false << true;
     QTest::newRow("forceinline")
             << "__forceinline int function();" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << true << false << true;
+            << StatementKind::Function << true << false << true;
     QTest::newRow("ptr64")
             << "int *__ptr64 value;" << "value" << "int *"
-            << static_cast<int>(StatementKind::Variable) << false << false << true;
+            << StatementKind::Variable << false << false << true;
     QTest::newRow("unaligned")
             << "__unaligned int value;" << "value" << "int"
-            << static_cast<int>(StatementKind::Variable) << false << false << true;
+            << StatementKind::Variable << false << false << true;
     QTest::newRow("asm-label")
             << "int function() __asm__(\"label\");" << "function" << "int"
-            << static_cast<int>(StatementKind::Function) << false << false << false;
+            << StatementKind::Function << false << false << false;
 }
 
 void TestCppParserSyntax::test_gnu_declaration_extensions()
@@ -238,7 +266,7 @@ void TestCppParserSyntax::test_gnu_declaration_extensions()
     QFETCH(QString, declaration);
     QFETCH(QString, symbol);
     QFETCH(QString, expectedType);
-    QFETCH(int, expectedKind);
+    QFETCH(StatementKind, expectedKind);
     QFETCH(bool, expectedInline);
     QFETCH(bool, expectedVolatile);
     QFETCH(bool, clangOnly);
@@ -247,7 +275,7 @@ void TestCppParserSyntax::test_gnu_declaration_extensions()
         init_parser();
         if (compilerType == CppCompilerType::Clang)
             mParser->addHardDefineByLine("#define __clang__ 1");
-        QCOMPARE(mParser->compilerType(), compilerType);
+        QCOMPARE(mParser->parsingOptions().compilerType, compilerType);
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());
         QString file = tmp.filePath("extension.cpp");
@@ -268,7 +296,7 @@ void TestCppParserSyntax::test_gnu_declaration_extensions()
             continue;
         }
         QVERIFY(statement);
-        QCOMPARE(static_cast<int>(statement->kind), expectedKind);
+        QCOMPARE(statement->kind, expectedKind);
         if (declaration.contains("decltype") || declaration.contains("__typeof")) {
             CppTokenizer tokenizer;
             tokenizer.tokenize({symbol});
@@ -365,11 +393,11 @@ void TestCppParserSyntax::test_cppreference_ranges_syntax()
     QString file = parseSyntaxResource(mParser, "ranges.cpp");
     QVERIFY(mParser->findStatement("filter_example"));
     QVERIFY(mParser->findStatement("join_example"));
-    QVERIFY(mParser->findStatementOf(file, "even", 9));
-    QVERIFY(mParser->findStatementOf(file, "square", 9));
-    QVERIFY(mParser->findStatementOf(file, "i", 12));
-    QVERIFY(mParser->findStatementOf(file, "bits", 22));
-    QVERIFY(mParser->findStatementOf(file, "c", 23));
-    QVERIFY(mParser->findStatementOf(file, "vv", 25));
-    QVERIFY(mParser->findStatementOf(file, "value", 26));
+    QVERIFY(mParser->findStatementOf(file, "even", 9, 0));
+    QVERIFY(mParser->findStatementOf(file, "square", 9, 0));
+    QVERIFY(mParser->findStatementOf(file, "i", 12, 8));
+    QVERIFY(mParser->findStatementOf(file, "bits", 22, 0));
+    QVERIFY(mParser->findStatementOf(file, "c", 23, 8));
+    QVERIFY(mParser->findStatementOf(file, "vv", 25, 0));
+    QVERIFY(mParser->findStatementOf(file, "value", 26, 8));
 }

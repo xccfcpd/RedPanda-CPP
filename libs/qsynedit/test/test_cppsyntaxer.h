@@ -11,6 +11,7 @@ public:
     explicit TestCppSyntaxer(QObject *parent = nullptr);
 private slots:
     void test_integer_literal1();
+    void test_identifier_code_point_lengths();
     void test_integer_literal2();
     void test_integer_literal3();
 
@@ -42,6 +43,8 @@ private slots:
     void test_profile_file();
 #endif
     void test_create_instance_copies_settings();
+    void test_get_token_len_contract();
+    void test_keyword_slice_lookup_variants();
 private:
     QSynedit::CppSyntaxer mSyntaxer;
 

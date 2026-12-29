@@ -2201,6 +2201,26 @@ p, li { white-space: pre-wrap; }
         <source>Block</source>
         <translation>方块</translation>
     </message>
+    <message>
+        <location filename="../src/settingsdialog/editorgeneralwidget.cpp"/>
+        <source>Follow Previous Non-blank Line</source>
+        <translation>沿用上一个非空行</translation>
+    </message>
+    <message>
+        <location filename="../src/settingsdialog/editorgeneralwidget.cpp"/>
+        <source>Line Start Only</source>
+        <translation>仅行首</translation>
+    </message>
+    <message>
+        <location filename="../src/settingsdialog/editorgeneralwidget.cpp"/>
+        <source>Own Indent</source>
+        <translation>自身</translation>
+    </message>
+    <message>
+        <location filename="../src/settingsdialog/editorgeneralwidget.cpp"/>
+        <source>Hide</source>
+        <translation>不显示</translation>
+    </message>
 </context>
 <context>
     <name>EditorManager</name>
@@ -2212,6 +2232,22 @@ p, li { white-space: pre-wrap; }
 </context>
 <context>
     <name>EditorMiscWidget</name>
+    <message>
+        <source>Default line ending for new files</source>
+        <translation>新建文件默认换行符</translation>
+    </message>
+    <message>
+        <source>Unix (LF)</source>
+        <translation>Unix (LF)</translation>
+    </message>
+    <message>
+        <source>Windows (CR/LF)</source>
+        <translation>Windows (CRLF)</translation>
+    </message>
+    <message>
+        <source>Old Mac (CR)</source>
+        <translation>Old Mac (CR)</translation>
+    </message>
     <message>
         <location filename="../src/settingsdialog/editormiscwidget.ui" line="+14"/>
         <source>Form</source>
@@ -11051,6 +11087,11 @@ p, li { white-space: pre-wrap; }
         <location line="+17"/>
         <source>Caret Color</source>
         <translation>光标颜色</translation>
+    </message>
+    <message>
+        <location filename="../src/settingsdialog/editorgeneralwidget.ui"/>
+        <source>Blank Line Indent Lines</source>
+        <translation>纯空行缩进线</translation>
     </message>
 </context>
 </TS>

@@ -22,11 +22,15 @@ target_qt_plain_cpp(RedPandaIDE
     # parser
     src/parser/cppparser
     src/parser/cpppreprocessor
-    src/parser/pptoken
-    src/parser/ppexpander
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
+    src/parser/tokentextarena
+    src/parser/preprocessedtoken
+    src/parser/sourcetokencursor
+    src/parser/macroengine
+    src/parser/conditionevaluator
+    src/parser/directiveengine
     src/parser/cppdeclarationparser
     src/parser/cppsyntaxparser
     src/parser/cppstatementbuilder
@@ -260,11 +264,15 @@ target_qt_plain_cpp(test-editor
 
     src/parser/cppparser
     src/parser/cpppreprocessor
-    src/parser/pptoken
-    src/parser/ppexpander
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
+    src/parser/tokentextarena
+    src/parser/preprocessedtoken
+    src/parser/sourcetokencursor
+    src/parser/macroengine
+    src/parser/conditionevaluator
+    src/parser/directiveengine
     src/parser/cppdeclarationparser
     src/parser/cppsyntaxparser
     src/parser/cppstatementbuilder
@@ -395,11 +403,15 @@ target_qt_plain_cpp(test-widgets
 
     src/parser/cppparser
     src/parser/cpppreprocessor
-    src/parser/pptoken
-    src/parser/ppexpander
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
+    src/parser/tokentextarena
+    src/parser/preprocessedtoken
+    src/parser/sourcetokencursor
+    src/parser/macroengine
+    src/parser/conditionevaluator
+    src/parser/directiveengine
     src/parser/cppdeclarationparser
     src/parser/cppsyntaxparser
     src/parser/cppstatementbuilder
@@ -486,7 +498,9 @@ target_compile_definitions(test-widgets PRIVATE
     LIBEXECDIR=\"${CMAKE_INSTALL_LIBEXECDIR}\"
     REDPANDA_CPP_VERSION=\"${REDPANDA_VERSION}\"
     ARCH_X86_64=1
-    ARCH_X86=1)
+    ARCH_X86=1
+
+    QT_TESTCASE_SOURCEDIR="${CMAKE_CURRENT_SOURCE_DIR}/test")
 
 add_test(
     NAME test-widgets
@@ -613,11 +627,15 @@ target_qt_plain_cpp(test-refactor
     src/settings/uisettings
     src/parser/cppparser
     src/parser/cpppreprocessor
-    src/parser/pptoken
-    src/parser/ppexpander
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
+    src/parser/tokentextarena
+    src/parser/preprocessedtoken
+    src/parser/sourcetokencursor
+    src/parser/macroengine
+    src/parser/conditionevaluator
+    src/parser/directiveengine
     src/parser/cppdeclarationparser
     src/parser/cppsyntaxparser
     src/parser/cppstatementbuilder
@@ -696,7 +714,8 @@ target_compile_definitions(test-refactor PRIVATE
     LIBEXECDIR=\"${CMAKE_INSTALL_LIBEXECDIR}\"
     REDPANDA_CPP_VERSION=\"${REDPANDA_VERSION}\"
     ARCH_X86_64=1
-    ARCH_X86=1)
+    ARCH_X86=1
+    QT_TESTCASE_SOURCEDIR="${CMAKE_CURRENT_SOURCE_DIR}/test")
 
 add_test(
     NAME test-refactor
@@ -714,11 +733,15 @@ add_executable(test-cppparser test/test-cppparser-main.cpp)
 target_qt_plain_cpp(test-cppparser
     src/parser/cppparser
     src/parser/cpppreprocessor
-    src/parser/pptoken
-    src/parser/ppexpander
     src/parser/cpptokenizer
     src/parser/cpptokencursor
     src/parser/cpptypes
+    src/parser/tokentextarena
+    src/parser/preprocessedtoken
+    src/parser/sourcetokencursor
+    src/parser/macroengine
+    src/parser/conditionevaluator
+    src/parser/directiveengine
     src/parser/cppdeclarationparser
     src/parser/cppsyntaxparser
     src/parser/cppstatementbuilder
@@ -728,11 +751,17 @@ target_qt_plain_cpp(test-cppparser
     src/parser/cppscopes
     src/parser/parserutils
     src/parser/statementmodel
+    test/preprocessor_snapshot
     test/test_cppparsercomponenttestcase
     test/test_cppparsertestcase
     )
 
 target_moc_classes(test-cppparser
+    test/test_preprocessor_snapshot
+    test/test_tokenmodel
+    test/test_sourcetokencursor
+    test/test_macroengine
+    test/test_directivepipeline
     test/test_cppparser
     test/test_cppparserinvalidation
     test/test_cppparsertyntax
@@ -746,8 +775,6 @@ target_moc_classes(test-cppparser
     test/test_cpptyperesolver
     test/test_cppexpressionevaluator
     test/test_typeoperationregistry
-    test/test_pptoken
-    test/test_ppexpander
 )
 target_include_directories(test-cppparser PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR})

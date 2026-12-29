@@ -46,8 +46,8 @@ void TestCppExpressionEvaluator::test_function_template_explicit_arguments()
                 "auto shared = std::make_shared<std::string>();\n"
                 "auto unique = std::make_unique<std::string>();\n", declarations, CppVersion::Cpp20));
     StatementModel model;
-    const CppEvaluationOptions options{CppCompilerType::GCC, CppVersion::Cpp20};
-    CppStatementBuilder builder(model, options);
+    const CppParsingOptions options{CppCompilerType::GCC, CppVersion::Cpp20};
+    CppStatementBuilder builder(model, mTokenizer, options);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -73,7 +73,7 @@ void TestCppExpressionEvaluator::test_function_template_explicit_arguments()
     QCOMPARE(std::dynamic_pointer_cast<Statement>(nonArray)->templateRequiresClause,
              "(!is_array_v<T>)");
     QCOMPARE(std::dynamic_pointer_cast<Statement>(boundedArray)->templateRequiresClause,
-             "(extent_v<T> != 0)");
+             "(extent_v<T>!=0)");
     PStatement custom = resolver.findStatement("std::custom_v");
     QVERIFY(custom);
     QCOMPARE(std::dynamic_pointer_cast<Statement>(custom)->value, "false");
@@ -145,7 +145,7 @@ void TestCppExpressionEvaluator::test_expression_evaluator_follows_container_mem
                 "std::string* ptr;\n"
                 "int std::string::* member;\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -222,7 +222,7 @@ void TestCppExpressionEvaluator::test_expression_evaluator_builds_range_adaptor_
                 "void useElements() { for (auto key : keys) { key.size(); } }\n"
                 "void useLambda() { for (auto size : lambdaTransformed) { size; } }\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -255,9 +255,9 @@ void TestCppExpressionEvaluator::test_expression_evaluator_builds_range_adaptor_
 
     PStatement useTransformed = findStatement(model.childrenStatements(), "useTransformed");
     QVERIFY(useTransformed);
-    PStatement loop = findStatement(std::dynamic_pointer_cast<Statement>(useTransformed)->children, "block");
+    PStatement loop = findStatement(std::dynamic_pointer_cast<ScopeStatement>(useTransformed)->children, "block");
     QVERIFY(loop);
-    PStatement x = findStatement(std::dynamic_pointer_cast<Statement>(loop)->children, "x");
+    PStatement x = findStatement(std::dynamic_pointer_cast<ScopeStatement>(loop)->children, "x");
     QVERIFY(x);
     QCOMPARE(statementType(x), "std::string");
     CppExpressionEvaluator evaluator(model, resolver, operations);
@@ -267,16 +267,16 @@ void TestCppExpressionEvaluator::test_expression_evaluator_builds_range_adaptor_
 
     PStatement useElements = findStatement(model.childrenStatements(), "useElements");
     QVERIFY(useElements);
-    PStatement elementLoop = findStatement(std::dynamic_pointer_cast<Statement>(useElements)->children, "block");
+    PStatement elementLoop = findStatement(std::dynamic_pointer_cast<ScopeStatement>(useElements)->children, "block");
     QVERIFY(elementLoop);
-    PStatement key = findStatement(std::dynamic_pointer_cast<Statement>(elementLoop)->children, "key");
+    PStatement key = findStatement(std::dynamic_pointer_cast<ScopeStatement>(elementLoop)->children, "key");
     QVERIFY(key);
     QCOMPARE(statementType(key), "std::string");
     PStatement useLambda = findStatement(model.childrenStatements(), "useLambda");
     QVERIFY(useLambda);
-    PStatement lambdaLoop = findStatement(std::dynamic_pointer_cast<Statement>(useLambda)->children, "block");
+    PStatement lambdaLoop = findStatement(std::dynamic_pointer_cast<ScopeStatement>(useLambda)->children, "block");
     QVERIFY(lambdaLoop);
-    PStatement size = findStatement(std::dynamic_pointer_cast<Statement>(lambdaLoop)->children, "size");
+    PStatement size = findStatement(std::dynamic_pointer_cast<ScopeStatement>(lambdaLoop)->children, "size");
     QVERIFY(size);
     QCOMPARE(statementType(size), "unsigned long");
 }
@@ -312,7 +312,7 @@ void TestCppExpressionEvaluator::test_function_template_argument_deduction_for_a
                 "auto element = std::front_value(lst);\n"
                 "auto dereferenced = *found;\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -345,7 +345,7 @@ void TestCppExpressionEvaluator::test_expression_evaluator_preserves_constructor
     QVector<DeclarationInfo> declarations;
     QVERIFY(parseSyntaxText("class Foo { public: Foo(); };", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/constructor.cpp";
     builder.build(declarations.first(), context);
@@ -354,7 +354,7 @@ void TestCppExpressionEvaluator::test_expression_evaluator_preserves_constructor
     CppExpressionEvaluator evaluator(model, resolver, operations);
     PStatement classStatement = resolver.findStatement("Foo");
     QVERIFY(classStatement);
-    PStatement constructorStatement = findStatement(std::dynamic_pointer_cast<Statement>(classStatement)->children, "Foo");
+    PStatement constructorStatement = findStatement(std::dynamic_pointer_cast<ScopeStatement>(classStatement)->children, "Foo");
     QVERIFY(constructorStatement);
     QCOMPARE(constructorStatement->kind, StatementKind::Constructor);
 
@@ -374,7 +374,7 @@ void TestCppExpressionEvaluator::test_expression_evaluator_resolves_constructor_
                 "struct Foo { Foo(); Foo(int); explicit Foo(double); };\n"
                 "struct Empty {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/constructor_calls.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -416,7 +416,7 @@ void TestCppExpressionEvaluator::test_expression_evaluator_numeric_conversions()
                 "long long longLongValue;\n"
                 "bool flag;\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/numeric_conversions.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -432,8 +432,13 @@ void TestCppExpressionEvaluator::test_expression_evaluator_numeric_conversions()
 
     QCOMPARE(evaluate("shortValue + charValue").type.qualifiedName, "int");
     QCOMPARE(evaluate("flag ? shortValue : charValue").type.qualifiedName, "int");
-    QCOMPARE(evaluate("longValue + unsignedIntValue").type.qualifiedName, "unsigned long");
-    QCOMPARE(evaluate("longLongValue + unsignedLongValue").type.qualifiedName, "long long");
+    if (sizeof(long) == 4) {
+        QCOMPARE(evaluate("longValue + unsignedIntValue").type.qualifiedName, "unsigned long");
+        QCOMPARE(evaluate("longLongValue + unsignedLongValue").type.qualifiedName, "long long");
+    } else {
+        QCOMPARE(evaluate("longValue + unsignedIntValue").type.qualifiedName, "long");
+        QCOMPARE(evaluate("longLongValue + unsignedLongValue").type.qualifiedName, "unsigned long long");
+    }
 }
 
 void TestCppExpressionEvaluator::test_expression_evaluator_forbids_model_changes_outside_parse()
@@ -470,7 +475,7 @@ void TestCppExpressionEvaluator::test_declval_preserves_type_and_outer_template_
                 "  using type = decltype(std::declval<T>());\n"
                 "};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/declval.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -523,7 +528,7 @@ void TestCppExpressionEvaluator::test_declval_with_direct_decltype_return()
     }
     QVERIFY(parsedDeclval);
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/direct_decltype_declval.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -557,7 +562,7 @@ void TestCppExpressionEvaluator::test_noexcept_evaluates_selected_calls()
                 "ThrowingFunctor throwingFunctor;\n"
                 "auto lambda = []() noexcept(true) {};\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/noexcept.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -565,7 +570,7 @@ void TestCppExpressionEvaluator::test_noexcept_evaluates_selected_calls()
     CppTypeResolver resolver(model);
     PStatement nonthrowing = resolver.findStatement("nonthrowing");
     QVERIFY(nonthrowing);
-    QCOMPARE(std::dynamic_pointer_cast<Statement>(nonthrowing)->noexceptKind,
+    QCOMPARE(std::dynamic_pointer_cast<FunctionStatement>(nonthrowing)->noexceptKind,
              NoexceptKind::Always);
     auto evaluate = [&](const QString &text) {
         return resolver.evaluateNoexceptExpression("noexcept(" + text + ")");
@@ -592,7 +597,7 @@ void TestCppExpressionEvaluator::test_expression_evaluator_qualified_lookup()
                 "namespace std { int value; using ::abort; }\n"
                 "using std::abort;\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/main.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -625,7 +630,7 @@ void TestCppExpressionEvaluator::test_evaluator_internal_lookup_and_results()
                 "namespace V = Visible;\n"
                 "int global;\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/evaluator_lookup.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -658,7 +663,7 @@ void TestCppExpressionEvaluator::test_evaluator_internal_lookup_and_results()
                      .type.qualifiedName, "Foo");
     QCOMPARE(evaluator.createResult(resolver.findStatement("V"), &evaluation).type.qualifiedName,
              "Visible");
-    PStatement constructor = findStatement(std::dynamic_pointer_cast<Statement>(foo)->children, "Foo");
+    PStatement constructor = findStatement(std::dynamic_pointer_cast<ScopeStatement>(foo)->children, "Foo");
     QVERIFY(constructor);
     EvalResult constructed = evaluator.createResult(constructor, &evaluation);
     QCOMPARE(constructed.type.qualifiedName, "Foo");
@@ -685,7 +690,8 @@ void TestCppExpressionEvaluator::test_evaluator_internal_token_parsing()
     templateTokens.tokenize({"<int, 2, std::pair<int, double>>"});
     int index = 0;
     QVector<TemplateArgument> templateArguments;
-    QVERIFY(evaluator.readTemplateArguments(templateTokens.tokens(), index, templateArguments));
+    QVERIFY(evaluator.readTemplateArguments(templateTokens.tokens(), index,
+                                            templateTokens.tokenCount(), templateArguments));
     QCOMPARE(index, templateTokens.tokenCount());
     QCOMPARE(templateArguments.count(), 3);
     QCOMPARE(templateArguments[0].kind, TemplateArgumentKind::Type);
@@ -697,13 +703,23 @@ void TestCppExpressionEvaluator::test_evaluator_internal_token_parsing()
     emptyTemplate.tokenize({"<>"});
     index = 0;
     templateArguments.clear();
-    QVERIFY(!evaluator.readTemplateArguments(emptyTemplate.tokens(), index, templateArguments));
+    QVERIFY(evaluator.readTemplateArguments(emptyTemplate.tokens(), index,
+                                            emptyTemplate.tokenCount(), templateArguments));
+    QVERIFY(templateArguments.isEmpty());
+    QCOMPARE(index, emptyTemplate.tokenCount());
+    CppTokenizer malformedTemplate;
+    malformedTemplate.tokenize({"<,>"});
+    index = 0;
+    templateArguments.clear();
+    QVERIFY(!evaluator.readTemplateArguments(malformedTemplate.tokens(), index,
+                                             malformedTemplate.tokenCount(), templateArguments));
 
     CppTokenizer argumentTokens;
     argumentTokens.tokenize({"(1, 2.0, true)"});
     index = 0;
     QVector<TypeInfo> arguments;
-    QVERIFY(evaluator.evaluateArguments(argumentTokens.tokens(), index, {}, arguments, &evaluation));
+    QVERIFY(evaluator.evaluateArguments(argumentTokens.tokens(), index, argumentTokens.tokenCount(),
+                                        {}, arguments, &evaluation));
     QCOMPARE(index, argumentTokens.tokenCount());
     QCOMPARE(arguments.count(), 3);
     QCOMPARE(arguments[0].qualifiedName, "int");
@@ -713,26 +729,30 @@ void TestCppExpressionEvaluator::test_evaluator_internal_token_parsing()
     emptyArguments.tokenize({"()"});
     index = 0;
     arguments.clear();
-    QVERIFY(evaluator.evaluateArguments(emptyArguments.tokens(), index, {}, arguments, &evaluation));
+    QVERIFY(evaluator.evaluateArguments(emptyArguments.tokens(), index, emptyArguments.tokenCount(),
+                                        {}, arguments, &evaluation));
     QVERIFY(arguments.isEmpty());
     CppTokenizer bracedArguments;
     bracedArguments.tokenize({"({})"});
     index = 0;
     arguments.clear();
-    QVERIFY(evaluator.evaluateArguments(bracedArguments.tokens(), index, {}, arguments, &evaluation));
+    QVERIFY(evaluator.evaluateArguments(bracedArguments.tokens(), index, bracedArguments.tokenCount(),
+                                        {}, arguments, &evaluation));
     QCOMPARE(index, bracedArguments.tokenCount());
     QCOMPARE(arguments.count(), 1);
     QVERIFY(arguments.first().qualifiedName.isEmpty());
     CppTokenizer malformedArguments;
     malformedArguments.tokenize({"(1"});
     index = 0;
-    QVERIFY(!evaluator.evaluateArguments(malformedArguments.tokens(), index, {}, arguments, &evaluation));
+    QVERIFY(!evaluator.evaluateArguments(malformedArguments.tokens(), index,
+                                         malformedArguments.tokenCount(), {}, arguments, &evaluation));
 
     CppTokenizer balanced;
     balanced.tokenize({"(1)"});
-    QCOMPARE(evaluator.skipBalanced(balanced.tokens(), 0), 3);
-    QCOMPARE(evaluator.skipBalanced(balanced.tokens(), 1), 2);
-    QCOMPARE(evaluator.skipBalanced(balanced.tokens(), -1), balanced.tokenCount());
+    QCOMPARE(evaluator.skipBalanced(balanced.tokens(), 0, balanced.tokenCount()), 3);
+    QCOMPARE(evaluator.skipBalanced(balanced.tokens(), 1, balanced.tokenCount()), 2);
+    QCOMPARE(evaluator.skipBalanced(balanced.tokens(), -1, balanced.tokenCount()),
+             balanced.tokenCount());
 
     const QList<QPair<QString, int>> precedences{
         {",", 1}, {"=", 2}, {"?", 3}, {"||", 4}, {"&&", 5}, {"|", 6},
@@ -756,7 +776,7 @@ void TestCppExpressionEvaluator::test_evaluator_internal_evaluation_stages()
                 "Foo foo;\n"
                 "Foo* pointer;\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/evaluator_stages.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -773,23 +793,24 @@ void TestCppExpressionEvaluator::test_evaluator_internal_evaluation_stages()
 
     int index = 0;
     auto literalTokens = tokens("1");
-    EvalResult result = evaluator.evaluatePrimary(literalTokens, index, {}, &evaluation);
+    EvalResult result = evaluator.evaluatePrimary(literalTokens, index, literalTokens.count(),
+                                                  {}, &evaluation);
     QCOMPARE(result.type.qualifiedName, "int");
     QCOMPARE(result.kind, EvalStatementKind::Literal);
     QCOMPARE(index, 1);
     index = 0;
     auto typeTokens = tokens("int");
-    QCOMPARE(evaluator.evaluatePrimary(typeTokens, index, {}, &evaluation).kind,
+    QCOMPARE(evaluator.evaluatePrimary(typeTokens, index, typeTokens.count(), {}, &evaluation).kind,
              EvalStatementKind::Type);
     index = 0;
     auto variableTokens = tokens("global");
-    QCOMPARE(evaluator.evaluatePrimary(variableTokens, index, {}, &evaluation).type.qualifiedName,
-             "int");
+    QCOMPARE(evaluator.evaluatePrimary(variableTokens, index, variableTokens.count(), {}, &evaluation)
+             .type.qualifiedName, "int");
 
     auto unary = [&](const QString &text) {
         int tokenIndex = 0;
         auto tokenList = tokens(text);
-        return evaluator.evaluateUnary(tokenList, tokenIndex, {}, &evaluation);
+        return evaluator.evaluateUnary(tokenList, tokenIndex, tokenList.count(), {}, &evaluation);
     };
     QCOMPARE(unary("*pointer").type.toString(), "Foo &");
     QCOMPARE(unary("&global").type.toString(), "int *");
@@ -802,7 +823,7 @@ void TestCppExpressionEvaluator::test_evaluator_internal_evaluation_stages()
     auto postfix = [&](const QString &text) {
         int tokenIndex = 0;
         auto tokenList = tokens(text);
-        return evaluator.evaluatePostfix(tokenList, tokenIndex, {}, &evaluation);
+        return evaluator.evaluatePostfix(tokenList, tokenIndex, tokenList.count(), {}, &evaluation);
     };
     QCOMPARE(postfix("foo.value").type.qualifiedName, "int");
     QCOMPARE(postfix("function(1)").type.qualifiedName, "int");
@@ -811,15 +832,16 @@ void TestCppExpressionEvaluator::test_evaluator_internal_evaluation_stages()
     auto memberTokens = tokens(".value");
     EvalResult foo = evaluator.createResult(resolver.findStatement("Foo"), &evaluation);
     EvalResult variable = evaluator.createResult(resolver.findStatement("foo"), &evaluation);
-    QCOMPARE(evaluator.evaluatePostfixTail(variable, memberTokens, index, {}, &evaluation)
-                     .type.qualifiedName, "int");
+    QCOMPARE(evaluator.evaluatePostfixTail(variable, memberTokens, index, memberTokens.count(),
+                                           {}, &evaluation).type.qualifiedName, "int");
     QCOMPARE(index, memberTokens.count());
     QVERIFY(foo.isValid());
 
     auto binary = [&](const QString &text) {
         int tokenIndex = 0;
         auto tokenList = tokens(text);
-        EvalResult value = evaluator.evaluateBinary(tokenList, tokenIndex, {}, 1, &evaluation);
+        EvalResult value = evaluator.evaluateBinary(tokenList, tokenIndex, tokenList.count(),
+                                                    {}, 1, &evaluation);
         if (tokenIndex != tokenList.count())
             return EvalResult();
         return value;
@@ -832,13 +854,15 @@ void TestCppExpressionEvaluator::test_evaluator_internal_evaluation_stages()
     index = 0;
     auto lambdaTokens = tokens("[](int value) -> int { return value; }");
     int statementCount = model.count();
-    EvalResult lambda = evaluator.evaluateLambda(lambdaTokens, index, {}, &lambdaEvaluation);
+    EvalResult lambda = evaluator.evaluateLambda(lambdaTokens, index, lambdaTokens.count(),
+                                                 {}, &lambdaEvaluation);
     QVERIFY(!lambda.isValid());
     QCOMPARE(index, lambdaTokens.count());
     QCOMPARE(model.count(), statementCount);
     index = 0;
     auto invalidLambdaTokens = tokens("[");
-    QVERIFY(!evaluator.evaluateLambda(invalidLambdaTokens, index, {}, &lambdaEvaluation).isValid());
+    QVERIFY(!evaluator.evaluateLambda(invalidLambdaTokens, index, invalidLambdaTokens.count(),
+                                      {}, &lambdaEvaluation).isValid());
 }
 
 void TestCppExpressionEvaluator::test_expression_evaluator_nonmember_binary_operators()
@@ -893,7 +917,7 @@ void TestCppExpressionEvaluator::test_expression_evaluator_nonmember_binary_oper
                 "deduction::Box<char> boxed;\n"
                 "Global globalValue;\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/nonmember_binary_operators.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -943,7 +967,7 @@ void TestCppExpressionEvaluator::test_evaluator_internal_type_operations()
                 "Foo* pointer;\n"
                 "int global;\n", declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/evaluator_type_operations.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -990,4 +1014,94 @@ void TestCppExpressionEvaluator::test_evaluator_internal_type_operations()
     memberPointer.type.derivations.prepend(TypeDerivation::memberPointer("Foo"));
     QCOMPARE(evaluator.applyBinary(foo, memberPointer, ".*", {}, &evaluation).type.qualifiedName,
              "int");
+}
+
+void TestCppExpressionEvaluator::test_function_pointer_and_typedef_eval()
+{
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText(
+                "typedef int (*IntFp)(int a, double b);\n"
+                "typedef void FnSig(int a, double b);\n"
+                "typedef int (*DefFp)(int a, int b = 3);\n"
+                "typedef int* (*PtrRetFp)(int a);\n"
+                "int target(int a, double b) { return a; }\n"
+                "void useRaw(int (*cb)(int a, double b)) {}\n"
+                "void useInt(int v) {}\n"
+                "int (*rawFp)(int a, double b) = target;\n"
+                "IntFp typedFp = target;\n"
+                "FnSig *sigPtr = 0;\n"
+                "DefFp defFp;\n"
+                "PtrRetFp ptrFp;\n"
+                "struct Holder { int (*cb)(int a, double b); };\n"
+                "Holder holder;\n"
+                "IntFp makeIntFn();\n"
+                "int (**ppFp)(int a, double b);\n"
+                "int callParam(int (*cb)(int a, double b)) { return cb(1, 2.0); }\n",
+                declarations));
+    StatementModel model;
+    CppStatementBuilder builder(model, mTokenizer);
+    StatementBuildContext context;
+    context.fileName = "/tmp/fn_ptr_eval.cpp";
+    for (const DeclarationInfo &declaration : declarations)
+        builder.build(declaration, context);
+    CppTypeResolver resolver(model);
+    TypeOperationRegistry operations(resolver);
+    CppExpressionEvaluator evaluator(model, resolver, operations);
+    auto evaluate = [&](const QString &text, const PStatement &ctx = PStatement()) {
+        CppTokenizer tokens;
+        tokens.tokenize({text});
+        return evaluator.evaluate(tokens, ctx);
+    };
+
+    // raw pointer, typedef pointer, and function-type-typedef pointer calls
+    for (const QString &expr : {QStringLiteral("rawFp(1, 2.0)"),
+                                QStringLiteral("(*rawFp)(1, 2.0)"),
+                                QStringLiteral("typedFp(1, 2.0)")}) {
+        EvalResult r = evaluate(expr);
+        QVERIFY2(r.isValid(), qPrintable("expected valid: " + expr));
+        QCOMPARE(r.type.qualifiedName, QStringLiteral("int"));
+    }
+    EvalResult sigCall = evaluate("sigPtr(1, 2.0)");
+    QVERIFY2(sigCall.isValid(), "expected FnSig* call valid");
+    QCOMPARE(sigCall.type.qualifiedName, QStringLiteral("void"));
+
+    // function pointer parameter call within enclosing function context
+    PStatement caller = findStatement(model.childrenStatements(), "callParam");
+    QVERIFY(caller);
+    EvalResult paramCall = evaluate("cb(1, 2.0)", caller);
+    QVERIFY(paramCall.isValid());
+    QCOMPARE(paramCall.type.qualifiedName, QStringLiteral("int"));
+
+    // default argument and pointer return type
+    EvalResult defCall = evaluate("defFp(1)");
+    QVERIFY(defCall.isValid());
+    QCOMPARE(defCall.type.qualifiedName, QStringLiteral("int"));
+    QVERIFY(!evaluate("defFp()").isValid());
+    EvalResult ptrRet = evaluate("ptrFp(1)");
+    QVERIFY(ptrRet.isValid());
+    QCOMPARE(ptrRet.type.qualifiedName, QStringLiteral("int"));
+    QVERIFY(!ptrRet.type.derivations.isEmpty());
+    QCOMPARE(ptrRet.type.derivations.first().kind, TypeDerivationKind::Pointer);
+
+    // argument count / type mismatch rejected
+    QVERIFY(!evaluate("rawFp()").isValid());
+    QVERIFY(!evaluate("rawFp(1, 2.0, 3.0)").isValid());
+    QVERIFY(!evaluate("rawFp(\"bad\", 2.0)").isValid());
+
+    // chained call returning function pointer, dereferenced double pointer and struct field function pointer
+    EvalResult chained = evaluate("makeIntFn()(1, 2.0)");
+    QVERIFY(chained.isValid());
+    QCOMPARE(chained.type.qualifiedName, QStringLiteral("int"));
+    EvalResult derefCall = evaluate("(*ppFp)(1, 2.0)");
+    QVERIFY(derefCall.isValid());
+    QCOMPARE(derefCall.type.qualifiedName, QStringLiteral("int"));
+    EvalResult fieldCall = evaluate("holder.cb(1, 2.0)");
+    QVERIFY2(fieldCall.isValid(), "member field function pointer call should be valid");
+    QCOMPARE(fieldCall.type.qualifiedName, QStringLiteral("int"));
+
+    // bare function name decays to function pointer for arguments (never matches int)
+    QVERIFY(evaluate("useRaw(target)").isValid());
+    QVERIFY(evaluate("useRaw(rawFp)").isValid());
+    QVERIFY(!evaluate("useInt(target)").isValid());
+    QVERIFY(!evaluate("useRaw(123)").isValid());
 }

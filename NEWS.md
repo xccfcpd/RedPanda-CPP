@@ -1,5 +1,89 @@
 Red Panda C++ Version 4.0
 
+  - fix: Rename parameters reliably from either the parameter declaration or body usages without touching same-named variables in sibling functions, and keep `if` init variables visible in `else` blocks.
+  - fix: Rename a class or constructor together with its destructors, and explicitly reject renaming destructors, operator symbols, keywords, or literals without modifying files.
+  - fix: Resolve `this->member` and unqualified inherited member names inside class member functions for navigation, highlight and rename, and look up scopes by line and column instead of line-only matching.
+  - fix: Check keywords against the self-contained parser keyword table instead of an uninitialized legacy map, and exclude compiler-internal extension names from C++ keyword completion.
+  - enhancement: Avoid redundant QString handle copies and allocations in basic text search pattern lookup and refactor command matching.
+  - fix: Record file encoding and newline type during Find in Files and Refactor scanning, and load and save unopened files with the recorded values so BOM, project encodings such as GBK, and CRLF/LF are preserved regardless of system locale; skip files with undetermined encoding in Find in Files and fail Refactor instead of writing mojibake.
+  - enhancement: Speed up project-wide Find References and Rename by scanning each file lexically once per search without creating temporary Editor widgets, then resolving candidates per translation unit and deduplicating with hash indexes.
+  - enhancement: Speed up Find in Files searches by throttling progress dialog updates to 60ms intervals and removing duplicate processEvents calls after modal setValue (which already pumps events).
+  - fix: Parse if constexpr conditions and create init-statement variables scoped to the if body.
+  - enhancement: Support basic C++17 CTAD for class templates using implicit constructor guides and explicit deduction guides (without creating guide statements), storing explicit guides on ClassStatement and falling back to the bare class name when deduction is not fully concrete.
+  - enhancement: Support C++17 structured bindings with auto&, const auto&, auto&& and range-for declarations, create binding variables in their enclosing scopes (including switch init-statements), and deduce binding types for arrays, aggregate members and std::tuple/std::pair/std::array.
+  - enhancement: Speed up code completion filtering and sorting (~69% faster in microbenchmarks) by storing match ranges and scores in popup-local value buffers instead of allocating per-match objects on shared AST statements.
+  - fix: Use persistent symbol usage statistics for completion usage sorting and increment them on selection without overwriting stored counts after reparse or restart.
+
+  - fix: Keep Function derivations in function type typedefs instead of stripping them from typeInfo so function typedef pointers resolve to the correct function type.
+  - fix: Support calling function pointer variables (including typedef pointers, member function pointer fields and function-type-typedef pointers) in expression evaluation, and decay bare function names to function pointers in call arguments instead of matching int parameters.
+  - enhancement: Show parameter hints in function tips for function pointer variables (raw pointers, typedef-named pointers and function-type-typedef pointers).
+
+  - enhancement: Cut AST statement memory footprint by sinking fields into single-inheritance leaf classes tracked by familyMask, storing templatePattern as a nullable shared_ptr and removing dead fields and downcast helper wrappers.
+
+  - enhancement: Speed up CppSyntaxer identifier and keyword lexing by probing an open-addressing keyword hash table directly on string slices instead of allocating a QString per identifier, and track the previous else keyword with a flag.
+  - enhancement: Add Syntaxer::getTokenLen() and use it for callers that only need token length.
+
+  - enhancement: Reduce QSynEdit paint and folding lookup overhead with binary search in foldStartAtLine and fold candidate range boundaries in checkFoldRange, skipping layout hash lookups in non-wrapped line stepping, reusing one line-scan syntaxer per paint pass, and trimming redundant syntaxer state and glyph string work.
+  - enhancement: Speed up semantic highlight expression extraction by sharing one back-scan syntaxer and removing per-identifier token vector copies and redundant cache key formatting.
+  - enhancement: Add blank line indent guide option (follow previous non-blank line, line start only, own indent, or hide; defaults to line start only) in Editor General settings.
+  - fix: Run parseFileBlocking synchronously on the parser with priority over queued nonblocking requests.
+  - enhancement: Skip expression delimiters with stack-resident delimiter lists instead of per-token QSet and QString allocations.
+  - enhancement: Avoid redundant candidate list copies, parameter normalization scans and string allocations in declaration lookup and merge.
+  - enhancement: Skip unused bracket-span string building during type-name and template argument probing.
+  - enhancement: Avoid intermediate QList copies and per-segment duplicate allocations in qualified name splitting and statement map lookups.
+  - enhancement: Scan whitespace, identifier and directive-name spans in bulk and inline condition peekToken.
+  - enhancement: Compare token text via inline code-unit loops and bracket char switches instead of Qt compareStrings calls.
+  - enhancement: Parse plain qualified type names without re-tokenizing strings on cache misses.
+  - enhancement: Use struct cache keys for template binding frames and type recursion guards instead of concatenated address strings.
+  - enhancement: Render type and parameter text without intermediate QStringList and redundant trimmed copies.
+  - enhancement: Reuse declaration cast and avoid declarator prefix string temporaries in expression type rendering.
+  - enhancement: Construct fallback evaluation contexts lazily instead of building unused cache hash maps and env lists on every wrapper call.
+  - enhancement: Share base-class access modifier stripping without per-base temporary modifier strings.
+  - enhancement: Support GCC builtin type transforms (__add_*/__remove_*) and advertise them via __has_builtin.
+  - enhancement: Support GCC value type traits (__is_pointer, __is_reference, __is_const, __is_volatile, __is_function, __is_object, __is_convertible) and advertise them via __has_builtin.
+  - enhancement: Support GCC __decay and __array_rank builtins and advertise them via __has_builtin.
+  - enhancement: Support GCC __is_member_pointer, __is_member_object_pointer and __is_member_function_pointer traits.
+  - enhancement: Support GCC __type_pack_element angle-bracket type builtin and advertise it via __has_builtin.
+  - enhancement: Evaluate triviality builtins and std::is_trivially_* traits with dedicated type rules aligned with GCC instead of the generic string-based loop.
+  - enhancement: Support explicit template argument packs, empty template argument lists, and complex type pack expansions in template and decltype arguments, and parameter pack variable templates and bool(expr) constants in constant expressions.
+  - enhancement: Support __is_assignable and std::is_assignable, std::is_copy_assignable, std::is_move_assignable traits for GCC.
+  - enhancement: Evaluate GCC __has_trivial_destructor builtin in constant expressions.
+  - fix: Match trailing parameter pack patterns and unnamed template parameter positions in partial specializations, and substitute multi-segment type patterns per segment.
+  - fix: Evaluate implicit copy constructors in is_constructible when only other constructors are user-declared.
+  - fix: Align triviality results for std::optional and complex bases with GCC and return Unknown instead of unverified values when triviality evaluation is incomplete.
+  - fix: Add missing Qt includes and avoid volatile narrowing casts in tests so Qt6 Linux and Qt6 Clang builds compile cleanly.
+  - ci: Drop deprecated MSYS2 MINGW64 job and build Homebrew bottles through a local tap since Homebrew no longer loads local formula paths by name lookup.
+  - enhancement: Add a configurable default line ending for new files and show the current line ending in the status bar with a menu to change it.
+  - fix: Preserve original file line endings when opening with encoding auto-detection disabled, UTF-16/UTF-32 BOM files, or fallback encoding loads.
+  - fix: Backfill unnamed merged template parameter names from sibling declarations so commented-out forward parameter names do not collide under an empty key.
+  - fix: Record pure virtual specifiers and non-static member default initializers on Statements so abstract and default-constructor triviality checks are accurate.
+  - fix: Strip top-level cv (not pointee cv) in __remove_cv/__remove_cvref and restore cursor when speculative function-suffix parse in parseTypeText does not consume to end.
+  - enhancement: Classify keywords into a compact token field and dispatch declaration keywords by integer enum.
+  - enhancement: Bound control-header recovery skips to file and scope delimiters without building discarded strings.
+  - enhancement: Reuse session file line caches and load file lines without per-line character copies.
+  - fix: Check system header include-directory membership with path separator boundaries.
+  - fix: Normalize include directory paths when added so include_next and system header checks match them consistently.
+  - fix: Collapse whitespace to a single space when stringizing macro arguments.
+  - fix: Reject macro definitions with ## at either end of the replacement body while keeping previous definitions.
+  - fix: Keep preprocessor directives on one logical line across multiline block comments as required by C/C++ phase 3.
+  - enhancement: Reuse each function-like macro argument's pre-expansion within a single invocation.
+  - fix: Preserve macro arguments adjacent to either side of ## before token pasting.
+  - fix: Report the correct end line and column for preprocessor define statement ranges.
+  - enhancement: Reduce preprocessing overhead by deferring token materialization until the first macro in ordinary source lines.
+  - fix: Support dollar and Unicode XID characters in C/C++ identifiers across parsing, highlighting, and symbol renaming.
+  - fix: Exclude insertion-only snippets without prefixes from completion candidates.
+  - fix: Avoid reparsing and rebuilding the class browser during same-file navigation.
+  - fix: Make class-browser sorting deterministic, prioritize anonymous types in alphabetical mode, and compare source positions only within the current file.
+  - fix: Parse class and enum trailing variable initializers without overwriting type body scopes.
+  - fix: Preserve distinct source positions for typedef aliases and tagged class, struct, union, and enum declarations.
+  - fix: Do not reuse ordinary completion candidates when member resolution fails.
+  - fix: Preserve boundary ancestors when returning from nested includes.
+  - fix: Rebuild included replay records and statements together when invalidating a header hierarchy.
+  - enhancement: Own statements through their scope tree and remove global statement-list scans from invalidation.
+  - enhancement: Reuse resolver caches for empty bindings and read-only auto initializer evaluation.
+  - fix: Preserve enclosing lambda scope lookups after nested blocks and avoid linear parent-scope scans during parsing.
+  - fix: Handle C and C++ typedef struct, union, and enum declarations with correct alias identities, member completion, class-browser entries, and symbol renaming.
+  - fix: Parse elaborated struct variable declarations and self-referential members, restoring member completion and class-browser entries.
   - fix: Preserve line breaks and line-number alignment when copying syntax-highlighted HTML into Microsoft Word.
   - enhancement: auto detect encoding of gdb output.
   - enhancement: Avoid unnecessary terminal member return-type evaluation during semantic highlighting.

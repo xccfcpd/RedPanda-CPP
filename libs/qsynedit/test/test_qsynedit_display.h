@@ -78,6 +78,7 @@ private slots:
     void test_wordwrap_segment_coord_conversions();
     void test_advance_retreat_line_segment();
     void test_advance_retreat_with_fold();
+    void test_fold_query_binary_lookup_matches_linear();
     void test_toppos_anchor_sync();
     void test_wrap_toggle_preserves_anchor();
     void test_edit_shifts_anchor_marker_style();
@@ -119,6 +120,7 @@ private slots:
     void test_wordwrap_boundary_token_painting();
     void test_rainbow_brace_colors();
     void test_rainbow_indent_guides();
+    void test_blank_line_indent_guide_modes();
     void test_batched_highlight_preparation();
 };
 

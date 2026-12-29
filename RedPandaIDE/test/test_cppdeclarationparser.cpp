@@ -116,7 +116,7 @@ public:
             if (uncertain) {
                 qWarning().noquote() << QString(
                         "Cannot normalize template parameter '%1' at %2:%3 in '%4' (previous token '%5')")
-                        .arg(token.text).arg(token.position.line).arg(token.position.ch)
+                        .arg(token.text).arg(token.position.line).arg(token.position.column)
                         .arg(text, previous);
                 result.append(token.text);
             } else {
@@ -443,7 +443,7 @@ void TestCppDeclarationParser::test_parse_template_type_arguments()
              "typename A<B<int>>::template C<D<E<int>>>::type");
 
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/templates.cpp";
     builder.build(declaration, context);
@@ -457,7 +457,7 @@ void TestCppDeclarationParser::test_parse_template_type_arguments()
 
     DeclarationInfo multiline;
     QVERIFY(parseDeclarationText("std::vector<\n  std::vector<int>\n> values;", multiline));
-    QCOMPARE(multiline.specifiers.type.qualifiedNameText, "std::vector<   std::vector<int> >");
+    QCOMPARE(multiline.specifiers.type.qualifiedNameText, "std::vector<std::vector<int>>");
     QCOMPARE(multiline.declarators[0].name, "values");
     TypeInfo resolvedMultiline = resolver.resolve(multiline.specifiers.type);
     QCOMPARE(resolvedMultiline.templateArguments.count(), 1);
@@ -475,7 +475,7 @@ void TestCppDeclarationParser::test_parse_function_type_template_arguments()
         DeclarationInfo declaration;
         QVERIFY2(parseDeclarationText(test.first, declaration), qPrintable(test.first));
         StatementModel model;
-        CppStatementBuilder builder(model);
+        CppStatementBuilder builder(model, mTokenizer);
         StatementBuildContext context;
         context.fileName = "/tmp/function-types.cpp";
         builder.build(declaration, context);
@@ -517,7 +517,7 @@ void TestCppDeclarationParser::test_parse_c_complex_declarations()
         QCOMPARE(function.parameters.first().type->qualifiedName, test.second);
 
         StatementModel model;
-        CppStatementBuilder builder(model);
+        CppStatementBuilder builder(model, mTokenizer);
         StatementBuildContext context;
         context.fileName = "/tmp/complex.c";
         builder.build(declaration, context);
@@ -721,6 +721,71 @@ void TestCppDeclarationParser::test_class_base_list_nested_commas()
     }));
 }
 
+void TestCppDeclarationParser::test_syntax_trailing_declarator_initializers()
+{
+    const struct {
+        const char *text;
+        const char *name;
+        int declaratorCount;
+        QStringList initializedDeclarators;
+    } cases[] = {
+        {"struct S { S(int); } first{1, 2}, second = {2}, third(3), *pointer = nullptr;",
+         "S", 5, {"first", "second", "pointer"}},
+        {"class C { public: int value; } c{1};", "C", 2, {"c"}},
+        {"union U { int value; } u{1};", "U", 2, {"u"}},
+        {"enum E { A } e{A};", "E", 2, {"e"}},
+        {"enum class EC { A } ec{EC::A};", "EC", 2, {"ec"}},
+        {"enum struct ES { A } es{ES::A};", "ES", 2, {"es"}},
+        {"struct N { int value; };", "N", 1, {}},
+        {"enum NE { A };", "NE", 1, {}},
+        {"typedef struct TS { int value; } TS, *PTS;", "TS", 3, {}},
+        {"typedef union TU { int value; } TU, *PTU;", "TU", 3, {}},
+        {"typedef enum TE { A } TE, *PTE;", "TE", 3, {}},
+        {"typedef enum class TEC { A } TEC, *PTEC;", "TEC", 3, {}},
+    };
+    for (const auto &testCase : cases) {
+        QVector<DeclarationInfo> declarations;
+        QVERIFY2(parseSyntaxText(QString::fromLatin1(testCase.text) + "\nint after;", declarations),
+                 testCase.text);
+        QCOMPARE(declarations.count(), 2);
+        const DeclarationInfo *declaration = findTopLevelDeclaration(declarations, testCase.name);
+        QVERIFY2(declaration, testCase.name);
+        QCOMPARE(declaration->declarators.count(), testCase.declaratorCount);
+        QVERIFY(declaration->bodyRange.isValid());
+        if (testCase.declaratorCount > 1) {
+            QVERIFY(declaration->bodyRange.end < declaration->declarators[1].position);
+        }
+        for (const QString &name : testCase.initializedDeclarators) {
+            bool found = false;
+            for (int i = 1; i < declaration->declarators.count(); ++i) {
+                if (declaration->declarators[i].name != name)
+                    continue;
+                QVERIFY(declaration->declarators[i].initializerPosition.isValid());
+                found = true;
+                break;
+            }
+            QVERIFY2(found, qPrintable(name));
+        }
+        QVERIFY(findTopLevelDeclaration(declarations, "after"));
+    }
+
+    const DeclarationInfo *declaration = nullptr;
+    QVector<DeclarationInfo> declarations;
+    QVERIFY(parseSyntaxText("struct S { S(int); } third(3);", declarations));
+    declaration = findTopLevelDeclaration(declarations, "S");
+    QVERIFY(declaration);
+    QCOMPARE(declaration->declarators.count(), 2);
+    QVERIFY(declaration->declarators[1].derivations.isEmpty());
+
+    for (const char *text : {"struct MissingSemicolon { int value; }",
+                            "enum MissingEnumSemicolon { A }"}) {
+        declarations.clear();
+        QVERIFY2(parseSyntaxText(text, declarations), text);
+        QCOMPARE(declarations.count(), 1);
+        QVERIFY(declarations.first().bodyRange.isValid());
+    }
+}
+
 void TestCppDeclarationParser::test_syntax_template_declarations()
 {
     QVector<DeclarationInfo> declarations;
@@ -808,23 +873,27 @@ void TestCppDeclarationParser::test_syntax_using_declarations()
 void TestCppDeclarationParser::test_failed_declaration_restores_cursor()
 {
     tokenize({"namespace Broken ;"});
-    CppTokenCursor cursor(mTokenizer);
+    QVector<PreprocessedToken> uViews1 = toTokenList(mTokenizer.tokens());
+    TokenCursor cursor(uViews1);
     CppSyntaxParser parser(cursor);
     DeclarationInfo declaration;
     QVERIFY(!parser.parseDeclaration(declaration));
     QCOMPARE(cursor.index(), 0);
     tokenize({"namespace Broken ( )"});
-    CppTokenCursor parenthesisCursor(mTokenizer);
+    QVector<PreprocessedToken> uViews2 = toTokenList(mTokenizer.tokens());
+    TokenCursor parenthesisCursor(uViews2);
     CppSyntaxParser parenthesisParser(parenthesisCursor);
     QVERIFY(!parenthesisParser.parseDeclaration(declaration));
     QCOMPARE(parenthesisCursor.index(), 0);
     tokenize({"std::vector<int value;"});
-    CppTokenCursor templateCursor(mTokenizer);
+    QVector<PreprocessedToken> uViews3 = toTokenList(mTokenizer.tokens());
+    TokenCursor templateCursor(uViews3);
     CppDeclarationParser templateParser(templateCursor);
     QVERIFY(!templateParser.parseDeclaration(declaration));
     QCOMPARE(templateCursor.index(), 0);
     tokenize({"value < (unsigned)base) return value;"});
-    CppTokenCursor comparisonCursor(mTokenizer);
+    QVector<PreprocessedToken> uViews4 = toTokenList(mTokenizer.tokens());
+    TokenCursor comparisonCursor(uViews4);
     CppDeclarationParser comparisonParser(comparisonCursor);
     QVERIFY(!comparisonParser.parseDeclaration(declaration));
     QCOMPARE(comparisonCursor.index(), 0);
@@ -915,7 +984,7 @@ void TestCppDeclarationParser::test_explicit_bool_declarations()
     QVERIFY(declarations.first().children.first().specifiers.properties.testFlag(
                 DeclSpecifierProperty::Explicit));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/explicit_bool.cpp";
     builder.build(declarations.first(), context);
@@ -942,7 +1011,7 @@ void TestCppDeclarationParser::test_requires_before_member_declaration()
                 "};\n", declarations));
     QCOMPARE(declarations.count(), 1);
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/requires_member.cpp";
     builder.build(declarations.first(), context);
@@ -963,7 +1032,7 @@ void TestCppDeclarationParser::test_function_try_block_recovery()
                 "};\n", declarations));
     QCOMPARE(declarations.count(), 1);
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/function_try_block.cpp";
     builder.build(declarations.first(), context);
@@ -985,7 +1054,7 @@ void TestCppDeclarationParser::test_constructor_declarations_with_specifiers()
                 "template<typename T> class Box { public: constexpr Box(); };\n",
                 declarations));
     StatementModel model;
-    CppStatementBuilder builder(model);
+    CppStatementBuilder builder(model, mTokenizer);
     StatementBuildContext context;
     context.fileName = "/tmp/constructors.cpp";
     for (const DeclarationInfo &declaration : declarations)
@@ -994,7 +1063,7 @@ void TestCppDeclarationParser::test_constructor_declarations_with_specifiers()
 
     PStatement c = resolver.findStatement("C");
     QVERIFY(c);
-    const auto constructors = std::dynamic_pointer_cast<Statement>(c)->children.values("C");
+    const auto constructors = std::dynamic_pointer_cast<ScopeStatement>(c)->children.values("C");
     QCOMPARE(constructors.count(), 2);
     bool defaultConstructor = false;
     bool explicitConstructor = false;
@@ -1003,7 +1072,7 @@ void TestCppDeclarationParser::test_constructor_declarations_with_specifiers()
         QVERIFY(constructor);
         QCOMPARE(constructor->kind, StatementKind::Constructor);
         QVERIFY(statementHasDefinition(constructor));
-        if (std::dynamic_pointer_cast<Statement>(constructor)->parameters.isEmpty()) {
+        if (std::dynamic_pointer_cast<FunctionStatement>(constructor)->parameters.isEmpty()) {
             defaultConstructor = true;
             QVERIFY(std::dynamic_pointer_cast<Statement>(constructor)->declSpecifierProperties.testFlag(DeclSpecifierProperty::Constexpr));
         } else {
@@ -1012,12 +1081,12 @@ void TestCppDeclarationParser::test_constructor_declarations_with_specifiers()
         }
     }
     QVERIFY(defaultConstructor && explicitConstructor);
-    for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<Statement>(c)->children)
+    for (const std::weak_ptr<AbstractStatement> &weak : std::dynamic_pointer_cast<ScopeStatement>(c)->children)
         QVERIFY(!weak.lock()->command.isEmpty());
 
     PStatement box = resolver.findStatement("Box");
     QVERIFY(box);
-    PStatement boxConstructor = findStatement(std::dynamic_pointer_cast<Statement>(box)->children, "Box");
+    PStatement boxConstructor = findStatement(std::dynamic_pointer_cast<ScopeStatement>(box)->children, "Box");
     QVERIFY(boxConstructor);
     QCOMPARE(boxConstructor->kind, StatementKind::Constructor);
 }
@@ -1042,4 +1111,44 @@ void TestCppDeclarationParser::test_noexcept_specifications_are_preserved()
     QCOMPARE(declarations[3].declarators.first().lambdas.first()->noexceptKind,
              NoexceptKind::Expression);
     QCOMPARE(declarations[3].declarators.first().lambdas.first()->noexceptExpression, "true");
+}
+
+void TestCppDeclarationParser::test_token_view_string_pool()
+{
+    QStringViewHashMap<QString> pool;
+    auto parseWithPool = [](const QString &text, QStringViewHashMap<QString> *p, DeclarationInfo &out) {
+        CppTokenizer tokenizer;
+        tokenizer.tokenize(QStringList{text});
+        const QVector<PreprocessedToken> tokens = toTokenList(tokenizer.tokens());
+        TokenCursor cursor(tokens);
+        CppDeclarationParser parser(cursor, {CppCompilerType::GCC, CppVersion::Cpp17}, {}, p);
+        return parser.parseDeclaration(out);
+    };
+
+    DeclarationInfo d1, d2, d3, q1;
+    QVERIFY(parseWithPool(QStringLiteral("int sharedItem;"), &pool, d1));
+    QVERIFY(parseWithPool(QStringLiteral("long sharedItem;"), &pool, d2));
+    QVERIFY(parseWithPool(QStringLiteral("int otherItem;"), &pool, d3));
+    QVERIFY(parseWithPool(QStringLiteral("int ns::Scoped;"), &pool, q1));
+
+    QCOMPARE(d1.declarators.first().name, QStringLiteral("sharedItem"));
+    QCOMPARE(d2.declarators.first().name, QStringLiteral("sharedItem"));
+    QCOMPARE(d3.declarators.first().name, QStringLiteral("otherItem"));
+    QCOMPARE(q1.declarators.first().name, QStringLiteral("Scoped"));
+    QVERIFY(d1.declarators.first().name.constData() == d2.declarators.first().name.constData());
+    QVERIFY(d1.declarators.first().name.constData() != d3.declarators.first().name.constData());
+
+    DeclarationInfo t1, t2;
+    QVERIFY(parseWithPool(QStringLiteral("template<typename T> struct Foo;"), &pool, t1));
+    QVERIFY(parseWithPool(QStringLiteral("template<class T> struct Bar;"), &pool, t2));
+    QCOMPARE(t1.templateParameters.first().name, QStringLiteral("T"));
+    QCOMPARE(t2.templateParameters.first().name, QStringLiteral("T"));
+    QVERIFY(t1.templateParameters.first().name.constData() == t2.templateParameters.first().name.constData());
+
+    // Without a pool, names are materialized independently as before.
+    DeclarationInfo noPool1, noPool2;
+    QVERIFY(parseWithPool(QStringLiteral("int sharedItem;"), nullptr, noPool1));
+    QVERIFY(parseWithPool(QStringLiteral("int sharedItem;"), nullptr, noPool2));
+    QCOMPARE(noPool1.declarators.first().name, QStringLiteral("sharedItem"));
+    QVERIFY(noPool1.declarators.first().name.constData() != noPool2.declarators.first().name.constData());
 }

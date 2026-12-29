@@ -23,6 +23,7 @@ private slots:
     void test_standard_library_header_guard_context_visibility_data();
     void test_standard_library_header_guard_context_visibility();
     void test_standard_library_front_append();
+    void test_standard_library_ctad();
     void test_standard_library_vector_subscript();
     void test_standard_library_make_shared_default();
     void test_standard_library_expression_chains();
@@ -46,8 +47,14 @@ private slots:
     void test_standard_library_libcxx_copy_constructible();
     void test_standard_library_libcxx_invocable();
     void test_standard_library_parse_baseline();
+    void test_standard_library_bits_invalidation_rebuild();
+    void test_standard_library_windows_invalidation_rebuild();
     void test_standard_library_public_api_complete();
     void test_aino_replay_and_lambda_navigation();
+    void test_standard_library_gcc_type_builtin_traits();
+    void test_standard_library_triviality_traits();
+    void test_standard_library_decltype_pack_and_conjunction();
+    void test_standard_library_triviality_specializations();
     void test_standard_library_extension_token_audit();
 };
 #endif

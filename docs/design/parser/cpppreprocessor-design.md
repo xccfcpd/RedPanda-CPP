@@ -4,22 +4,22 @@
 
 ## 1. 目标与范围
 
-预处理管线为 preprocess → tokenize → analysis。本次改造处理：
+预处理管线由 `preprocess` 一步完成词法扫描与宏展开并直接产出 `session.tokens`（`PreprocessedToken` 列表），随后由声明解析与 Statement 构建消费。本文处理：
 
 - 单次预处理的 Session 状态与跨轮 Registry 数据分离；
 - include 扫描、replay、include 保护和失效的统一规则；
 - Statement 的实际文件与跨边界祖先双重归属；
 - Session 文件内容缓存，以及 include 路径解析和 replay 缓存的复用。
 
-pp-token 宏展开器不在本次重写范围内。
+预处理只保留统一 Token 流主路径；Legacy 文本预处理（`preprocess`/`session.result`）与 `PpTokenizer`/`PpExpander` 已移除，独立 `CppTokenizer` 仅保留用于非预处理场景的独立词法分析。
 
 硬性验收条件：边界外用户宏、跨边界包含前缀和文件内容均未变化时，`bits/stdc++.h` 不得因 reparse 被重新扫描。
 
 ## 2. 术语与生命周期
 
-- **Session**：一次 `preprocess()` 的临时状态，包括 include 栈、当前行游标、分支栈、当前文件、本轮有序跨边界前缀和文件内容缓存。每轮从空状态开始。
+- **Session**：一次 `preprocess` 的临时状态，包括 include 栈、分支栈、宏表 `macroIndex`、最终 `tokens` 列表、`tokenPool` arena、本轮有序跨边界前缀和文件内容缓存。每轮从空状态开始。
 - **Registry**：跨 preprocess 轮次保留的派生分析结果，包括文件记录、include 闭包、replay 记录和延迟失效集合。
-- **Configuration**：调用方提供的项目上下文和输入配置，包括项目文件、include 路径、hard defines、编译器类型、语言版本和扫描选项；不属于解析产生的 Registry。
+- **Configuration**：调用方提供的项目上下文和输入配置，包括项目文件、include 路径、hard defines 和扫描选项；唯一 `CppParsingOptions` 保存解析语言、编译器类型、C 标准和 C++ 标准。它们不属于解析产生的 Registry。
 - **边界外文件**：当前 TU 根文件和项目文件。被编辑器作为根打开的文件始终属于边界外。
 - **边界内文件**：编译器 include 路径中的文件，以及通过 include 路径找到但不属于项目的文件。非项目文件位于项目 include 路径中时仍属于边界内。
 - **跨边界头文件**：由边界外文件直接或经边界外文件链包含进入的边界内文件。直接作为根打开的系统文件也构成一次跨边界进入。
@@ -70,13 +70,13 @@ Registry 只保存以下跨轮状态：
 
 replayRecords 的 key 就是当前有效的 replay 根集合，不再维护同义的 scannedFiles。文件元数据也如上所述并入 FileInfo，不保留独立的 fileMetadata 映射。
 
-Project files、include 路径、hard defines、编译器类型、语言版本和扫描选项属于 Configuration，与 Registry 并列保存。清理 Registry 不得隐式清空这些输入配置；完整 reset 清 project files、include paths 和 hard defines，并重置编译器类型与 C++ 版本，保留扫描选项、include 最大嵌套深度和回调。
+Project files、include 路径、hard defines、`CppParsingOptions` 和扫描选项属于 Configuration，与 Registry 并列保存。清理 Registry 不得隐式清空这些输入配置；完整 reset 清 project files、include paths 和 hard defines，并重置编译器类型、C 标准和 C++ 版本，保留当前解析语言、扫描选项、include 最大嵌套深度和回调。
 
 ### 3.4 Statement 位置与归属
 
 所有 Statement 使用 `StatementOccurrence` 记录一次源码出现的实际文件、SourceRange、跨边界祖先和声明属性。declaration 是可多值集合，definition 保存当前唯一位置及 `HasDefinition`，不重复存入 declarations。导航时通过辅助函数选择位置：declaration 导航优先当前文件中的 declaration，其次使用其它 declaration，最后才回退 definition；definition 导航只接受实际 definition。
 
-StatementBuilder 始终把 statement 和 scope 写入实际文件的 FileInfo；StatementModel 仍是 Statement 的唯一所有权中心，FileInfo 只保存弱引用索引。每个 declaration 文件和 definition 文件都登记索引。
+StatementBuilder 始终把 statement 和 scope 写入实际文件的 FileInfo；StatementModel 通过 owning scope tree 持有 Statement，FileInfo 只保存弱引用索引。每个 declaration 文件和 definition 文件都登记索引。扫描需要新建 FileInfo 时，先把被替换的旧 FileInfo 保存到 Session::previousFileInfos；replay 重启保留最早旧快照。Builder 前按当前 include 闭包和这些旧快照清理对应 occurrence，不能因新 FileInfo 尚未建立 Statement 索引而扫描全局模型。
 
 失效按 occurrence 和 definition 分别处理：
 
@@ -115,6 +115,8 @@ namespace 的每次出现都登记为 declaration occurrence，剩余 occurrence
 8. preprocess 结束时，只对上次 root 快照中的系统 Record 比较 occurrence 数量。上次存在多余 occurrence 表示只 replay 了前一部分，也必须整体重启；新 Record 不参与旧数量比较。
 
 前缀必须包含 replay 生效的记录；否则首轮记录的前缀在第二轮永远无法匹配。保护 no-op 不能追加，否则“上轮被跳过、本轮首次真正生效”的场景会误命中。不再使用 `allBoundaryEntriesReplayed` 阻止后续 replay；每个旧 occurrence 独立校验，任何不一致统一由整体重启处理。
+
+FileBoundary 同时包含进入文件和子 include 结束后返回包含者两种标记。openInclude 记录进入标记的 boundaryAncestor；closeInclude 生成返回标记时，也必须为包含者追加同一 boundaryAncestor。Parser 按文件消费全部 FileBoundary 的序号读取归属，不能只记录 openInclude 后在越界时把空字符串当成合法边界外归属。
 
 完整 include guard 的宏与重复包含跳过在 Session 级生效，但 guard 闭合必须按当前文件判断。`ParsedFile::guardBranchDepth` 记录 guard 打开前的 Session 分支深度，`-1` 表示非 guard 候选；只有 `#endif` 后恢复到该深度且 guard 宏已定义，才把当前文件标记为 guard 闭合。外层文件尚未结束的条件分支不得阻止内层文件完成 guard 识别。
 
@@ -155,6 +157,8 @@ D = {A}
 
 include 闭包覆盖直接和间接内容包含者；boundaryPrefix 覆盖生效顺序依赖，即使对应记录并不包含 A，也不能继续复用。每条 ReplayOccurrence 保存自己的闭包和有序前缀，因此一次遍历现有 Record 的 occurrence 即可覆盖所有后缀，无需递归扫描 directIncludes、增加索引或执行迭代求闭包。位于 A 之前且不依赖 A 的记录必须保留。
 
+Parser 的显式 `invalidateFileAndDependents()` 表示调用方要求重建整个头文件层级，除上述依赖集合外还加入 A 的旧 include 闭包，保证嵌套 ReplayRecord 与 Statement 同步重建。该额外范围不得下沉到 Preprocessor 的 stamp/replay 自动失效规则，否则会过度失效仍合法的独立 replay。
+
 共享内部头的后续边界记录也按上述规则立即失效，不需要转移 Statement 所有权。真实文件变化导致的局部失效仍先清理对应旧 Statement 和 define/undef；旧 occurrence 条件不一致则使用第 4.3 节的整体重启，不再逐项失效重扫。
 
 不做全局 orphan GC。因内容或前缀依赖而失效的记录不能作为其它 TU 的旧缓存继续 replay；与失效文件无关的旧缓存仍可保留，但不属于当前 TU 的生效集合。当前 TU 的新 include 闭包必须使不再包含的旧 Statement 在该 TU 的上下文查找中不可见。
@@ -175,13 +179,16 @@ include 闭包覆盖直接和间接内容包含者；boundaryPrefix 覆盖生效
 
 Replay 正确后再处理其它缓存：
 
-- **Session 文件内容缓存**：缓存续行合并和注释剥离后的行表，仅供同一轮中重复扫描的文件复用；每轮 preprocess 开始时清空，不做 Registry 级内容缓存或全局 LRU。
-- **include 路径缓存**：只缓存“名字→路径”的正结果；每次做存在性校验，路径配置变化时清空，负结果不缓存。
+- **Session 源行缓冲与内容缓存**：`sourceLineStorage` 保存源文件行字符串，负责让 token 的 `QStringView` `text`/`leadingSpace` 在 include 关闭后继续有效直到 Session 结束；非保护文件关文件时把行列表写入 `rawLinesCache`，同一 Session 再次读取同一非保护文件时一次 `constFind` 命中直接复用行列表（不读磁盘、不重切行）。fallback 文件读取使用 `readFileLinesWithBacking`（位于 `redpanda_qt_utils/qt_utils/utils.h` 的共享函数）：字节缓冲只 `readAll()` 一次（去掉前置 `exists()` stat），按原顺序在同一字节缓冲上尝试 UTF-8 与编码回退，解码后的原始内容 `QString` backing 存入 `sourceTextStorage`（与 Session 同寿），行列表元素用 `QString::fromRawData` 直接切片指向 backing（`` 只减长度不复制字符，行视图靠 backing 保活）。每轮 preprocess 开始时 Session 重置清空，不做 Registry 级缓存或全局 LRU。
+- **include 路径解析**：每次按 `#include`/`#include_next` 的有序包含目录列表（`mIncludePathList`，`addIncludePath` 入口已规范化为规整绝对路径）顺序查候选目录（`QDir::exists` 存在性检查）；`#include_next` 通过 `getSystemHeaderFilename` 的 `fromIndex` 起始下标从当前目录下一项继续搜索，不拷贝或 `mid` 切片整个目录列表。当前不维护头文件路径解析缓存。
+- **include 目录规范化**：`addIncludePath` 在入口用 `QDir::absolutePath()` 把包含目录转为规整绝对路径（忽略空串并按规范化后字符串去重），`mIncludePathList` 与 `mIncludePaths` 统一存该格式，保证 `#include_next` 目录索引与系统头前缀判断使用同一格式。绝对路径的 `isSystemHeaderFile` 判断为纯词法目录边界匹配（不查磁盘 `exists`），要求目录相等或带 `/` 分隔前缀匹配，避免同前缀兄弟目录误判。
 - **文件解码**：文件按字节整块读取并一次解码，再拆分为行；保留空行、CRLF 和末尾换行语义，非法编码仍按原有候选编码顺序重试。
-- **普通行展开**：同一遍 pp-token 扫描中，第一个已定义宏之前的原文直接按源行截取，不逐 token 或逐字符拼接；整行无宏时直接保留原行。只有宏及其后缀进入完整展开器，不改变宏空白、raw string 或多行宏调用处理。条件表达式仍走完整展开路径，因为未定义标识符也有条件求值语义。
-- **宏 value token 缓存**：所有宏在定义时完成 value token 化。对象宏将 token 序列保存在 `valueTokens`，展开时按 QVector 隐式共享复制并重扫；函数宏继续使用预编译的 `replacementList`，不重复保存原始 token 序列。宏重定义创建新的 Define，因此无需额外缓存失效。原始 `value` 文本仍用于 replay 宏签名、define 保存和 hard-define 补全 Statement，不能因展开器不再读取它而删除。
-- **展开帧 token 移动**：`nextToken()` 从展开帧取出已消费 token 时使用移动返回，避免复制其中的 QString 并增加引用计数操作。帧弹出后不再读取已消费 token；未消费 token 和 `paintedName` 必须保留，递归宏抑制语义不得改变。逐次计时和低频采样都会被计时器自身开销主导，因此该热点以无插桩 A/B 验证，不使用短函数耗时外推。
-- **条件表达式求值**：`#if`/`#elif` 与宏展开共用 PpTokenizer/PpExpander；PpTokenizer 对 `==`、`&&`、移位等运算符采用最长匹配，求值器不重新拼接字符。展开后的 PpToken 序列直接交给 PpConditionEvaluator 按优先级递归求值，不再拼回 QString 后做第二遍字符扫描。运算符匹配使用无分配的 Latin-1 比较和枚举分支，不构造候选字符串列表或以 QString 保存运算符；数字后缀使用 Latin-1 比较，数值转换直接使用 Qt 的整数转换方法。内部 `evaluate` 参数区分计算与仅推进：`0 && rhs`、`1 || rhs` 以及 `?:` 的未选分支以 `false` 递归，从而定位外层运算符但不执行算术、位运算、比较或逻辑计算。`#if` 条件块本身的跳过由 `#else`/`#elif`/`#endif` 处理，与表达式内部短路无关。
+- **词法与扩展过滤**：`SourceTokenCursor` 按行扫描直接产出 `PreprocessedToken`（`text`/`leadingSpace` 为视图，源行内 token 直接切片源行缓冲，跨行拼接与合成文本写入 Session `tokenPool` 的 `QChar` bump arena，跨块扩展不移动地址）。跨行块注释按 Phase 3 规则替换为一个空格：`scanBlockComment` 跨物理行时保持 `mLogicalLine` 不变（逻辑行不因注释内部换行断开，`position` 仍记物理行/列）。BOL `#` 与指令名合并为 `DirectiveHead` 指令头 Token（游标内部使用；写入 `session.tokens` 的 `#define`/`#undef` 宏语句记录 Token 仍用 `Preprocessor`，与 `CppTokenizer` 的整行指令 token 一致）；游标字符级推进统一走内联 `peekChar()`/`advanceChar()`（`advanceChar` 前进一步并跳过 `\` 续行、返回是否跨过续行）与 `advanceLine()`（跨非续行物理行并跳过行首续行），token 内跨续行由 `advanceTokenChar` 按返回标志切分文本段写入 `SegmentAccumulator` 合并；纯空白段、单行 BMP 标识符段和 `scanDirectiveHead` 的指令名段不含 `\`，在同一段内连续扫描后一次性推进 `mCol` 并在段末统一 `skipSplices()`（跨 splice 时按段末位置切分文本段），代理对和非 ASCII 码元仍回退 `advanceTokenChar`/`advanceChar` 逐字符路径；`literalQuoteOffset` 在当前行紧邻位置无 `\` 时直接按行缓冲索引判断前缀引号，仅行尾或紧邻 `\` 时回退试推进回滚；探测回滚只走成对 `savePosition()`/`restorePosition()`，不在外部裸写 `mCol`。游标本身只做词法切分，不做扩展过滤，因此 `#define` 等指令操作数先原样收集到本逻辑行尾（含 `\` 续行）。`processDefineDirective` 在生成 `Define.value` 和预编译替换表前对 `operands` 做有界过滤：统一剔除 `__extension__` 与 `__attribute__`/`__attribute`/`alignas`/`_Pragma` 名字本身（后随完整配对 `(...)` 时连同括号内容一起剔除），以及完整配对的 `[[...]]`；`(` 或 `[[` 未闭合时只删上述关键字名字（若有），其余 token 原样保留在 `value` 中。非 define 的代码扩展过滤（`attrSpanStartIndex`/`attrCandidateIndex` 等 `attr` 状态）在宏展开后写入 `session.tokens` 的出口按 include 帧（`FileFrame`）进行：遇到 `[[` 或后随 `(` 的上述关键字记录起始下标并照常追加（区间内 token 不进括号配对栈），到配对的 `]]`/`)` 时 `resize` 回退到起点；`__extension__` 单词直接跳过；区间未闭合时在该指令边界、进出 include 或文件退出前回退到起点；被跳过的前导空白和行首标记合并到下一个可见代码 token。非活跃分支由 `skipToBranchDirective()` 跳到下一行首条件分支指令（`#if`/`#ifdef`/`#ifndef`/`#elif`/`#else`/`#endif` 等 `COND` 指令）：普通非活跃行与非条件指令行通过 `skipRestOfLogicalLine()` 直接跳逻辑行，不做 handler 执行；`skipRestOfLogicalLine()` 内部用原始单 token 步进推进到 `logicalLine` 逻辑行尾，若已 peek 的 token 属于下一逻辑行则保留 peek 不消费，且不跨逻辑行多消费。`processDirective` 在指令处理完成后统一调用 `skipRestOfLogicalLine` 收尾到本逻辑行尾。活跃代码段由 `MacroEngine::expandCursorToSink` 直接把游标作为基础输入帧（`Frame::cursor`）驱动：游标帧用 `peekToken()` 预看并在行首 `DirectiveHead` 或 EOF/停止处退出且不消费该 token，`nextFromFrames` 直接返回游标 token 指针；展开输出经 `TokenOutput` 的函数指针回调直接流式送进 `appendCodeTokenFiltered` 写入 `session.tokens`（出口 `appendToken` 的括号配对只对 `size()==1` 的 Operator 按字符码 `switch` 配对 `{}`/`[]`/`()`，不走 `QStringView == QLatin1String` 的 `compareStrings` 调用），代码 token 从游标到最终 token 列表只物化一次，不设输入/输出中间向量（宏替换帧仍走 arena 块链或预物化 `objectTokens` 数组，参数预展开等需数组的路径仍用局部向量；函数宏预读下一 token 时对游标当前槽做局部副本防覆盖）。公开 `expandTokens`/`expandConditionTokens` 返回数组接口保留给 `__has_include` 参数展开及测试等需要物化结果的调用方。
+- **宏定义预编译与替换缓存**：`Define` 保存自持的 `name`/`args`/`value`/`paramNames` 与预编译的 `replacementEntries`（`compileReplacementList` 在定义时生成，函数宏参数名由不依赖词法器的视图切分函数切分）。首次使用时 `preparedReplacementFor` 把替换视图整体拷入 Session `tokenPool` arena 并重绑到该 arena 内，结果按 `Define*` 缓存于 `QHash` 形式的 `mPreparedReplacements`；对象宏同时把 `Kind::Text` 项预物化为连续 `QVector<PreprocessedToken> objectTokens`，每次展开只原地刷新首 token `leadingSpace` 和各 token `fileName`/`position` 后直接以引用帧入栈（`activeExpansionDepth` 保证同一 `Define` 展开期间不重入，共享数组不会被并发活跃帧交叉覆写），不再每次分配 arena 块拷贝替换项；宏重定义生成新 `Define` 对象，缓存自然隔离。原始 `value` 文本仍用于 replay 宏签名、define 保存和 hard-define Statement。
+- **参数替换与 Token 粘贴**：函数宏实参在收集缓冲中只存一份 token，参数表记录其在缓冲中的 `[from, to)` 区间下标（收集失败不展开时直接按原缓冲连逗号回放重推），实参在单次调用中按参数独立完成预展开并缓存复用（`__VA_OPT__` 可变参数跳过按需处理）；用于 `#` 或紧邻 `##` 时保留原始 token 拼写或文本。`MacroReplacementEntry` 记录 `pasteBefore`/`pasteAfter`，`##` 粘贴通过 `mergeTokens` 重新词法分类并写入 Session arena，合成后的结果按宏规则重扫。源码 `#define` 指令若替换体首或尾 token 为 `##`，按 GCC 行为直接拒绝该次定义且保留同名旧宏（不更新宏表也不产出 `#define` 语句 token）。 `#`（stringize）按 C 标准把相邻 token 之间的非空 `leadingSpace` 折叠为一个空格写入字面量 `text`，并去掉参数首尾空白。
+- **展开帧与块池**：函数宏替换结果及参数回推 token 在 arena 块池中单遍构造（对象宏预物化数组直接以连续 `Frame::items` 引用帧入栈），块大小为 4096 个 `PreprocessedToken`，按 `ArenaBuilder` 的块链组织（嵌套展开各自取块链不穿插）；`Frame` 对块链存块游标跨块推进、对连续数组直接按下标推进，`nextFromFrames` 均返回 `const PreprocessedToken*` 不拷 token。`TokenArena` 的 `reset()` 只把各块写入 `count` 和池取块游标清零，**不释放块内存、也不析构槽位对象**：每块 `[0, constructed)` 的槽位自首次 placement new 起始终存活（`count <= constructed` 恒成立），后续轮次复用只走 `operator=`（由赋值操作释放旧 `fileName` 引用），且不引用 `[count, constructed)` 槽位的帧在 `reset()` 前均已弹出；`~PreprocessedToken()` 只在 `~TokenArena()` 对每块 `[0, constructed)` 统一执行一次。后续改动不得在 `append`/`emplace`/paste 移除或 `reset()` 中显式析构或覆盖 placement-new 已构造槽位。替换 token 的 `fileName` 和 `position` 在构造结束后统一遍历块链一次填好。`noExpand` 与 `Define::activeExpansionDepth` 维持递归宏抑制语义。
+- **宏查找与蓝漆**：Session 只维护一张宏表 `macroIndex`（`FixedQStringViewHashMap<PDefine>`，`qt_utils/stringviewhashmap.h` 中另有不保证槽位地址稳定、自动扩容的 `QStringViewHashMap<T>` 供语法高亮等场景使用；统一宏查找、`#ifdef`/`defined`、include guard、`#undef` 与 `userMacroSnapshot` 均走此表）：固定容量（Session 预分配 65536 槽，一次 `reserve` 后永不 rehash，`insert`/`resize` 在预留容量内进行，槽位地址在整个 map 生命周期内不变），tombstone 保留原 `key` 且只供同名 key 原位复活、绝不给其它名字复用；另存紧凑的已分配槽位下标列表 `mKeyIndices`（仅在无 key 新桶 state 0→1 时追加，`clear()` 同步清空），`forEach` 只遍历活跃槽而不扫描稀疏槽数组。`PreprocessedToken.identifierHash` 在游标切出标识符时一次算好（`##` 粘贴结果同步更新），宏查找用预计算 hash 经 `valuePtr` 直接取内部槽位的 `PDefine` 地址，绕过 `std::function` 回调且未命中零拷贝。蓝漆用 `Define::activeExpansionDepth` 运行期计数随 context 压入/弹出增减，不查哈希表。
+- **条件表达式求值**：`#if`/`#elif` 的 token 由 `ConditionTokenCursor` 在条件模式下通过 `MacroEngine` 惰性泵送展开，`ConditionEvaluator` 直接读取展开的 `PreprocessedToken` 按优先级递归求值（`peekToken` 在头文件类内联定义，缓存非空判断直接内联到各优先级分支）。整数/字符字面量直接从 `QStringView` 解析后缀与进制，不分配临时 `QString`。内部 `evaluate` 参数区分计算与仅推进：`0 && rhs`、`1 || rhs` 以及 `?:` 的未选分支以 `false` 递归，定位外层运算符但不执行除零等运算。`defined`、alternative tokens（`and`/`or` 等）及 `__has_builtin`/`__has_include` 走统一宏引擎条件分支与内建支持表。`__has_builtin` 的 GCC 表只登记解析/求值后端已实现的内建名（基础 3 项、`__add_lvalue_reference`/`__add_rvalue_reference`/`__add_pointer`/`__remove_extent`/`__remove_reference`/`__remove_cv`/`__remove_cvref`/`__remove_pointer`/`__remove_all_extents`/`__decay` 这 10 个类型内建，以及 `__is_pointer`/`__is_reference`/`__is_const`/`__is_volatile`/`__is_function`/`__is_object`/`__is_convertible`/`__array_rank`/`__is_member_pointer`/`__is_member_object_pointer`/`__is_member_function_pointer` 这些值 trait，以及尖括号类型内建 `__type_pack_element`），未实现的内建不报 1，避免预处理切到后端无法消费的 libstdc++ 内建分支。
 - 性能验收记录首扫、reparse 和缓存命中。正确性测试失败时不得以性能数据替代验收。preprocessor 和完整 parse 的性能测量以独立新进程连续运行两次并采用第二次结果，排除系统文件缓存 miss；同一进程内的 reparse 只用于测量 Parser 自身缓存行为，不能替代该基线。
 
 正式基线、逐轮对照和优化结果统一由 `docs/profile/README.md` 索引，不在本文复制性能数字。性能比较必须保持相同工具链和输入，并同时验证缓存命中、Statement 数量及公开接口完整性。

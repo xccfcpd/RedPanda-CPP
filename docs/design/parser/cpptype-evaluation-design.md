@@ -250,15 +250,19 @@ STL 依据：
 
 ## 有限约束的 lazy eval
 
-约束只在表达式求值需要筛选候选或展开受限别名时计算，不在声明解析阶段实例化或求值。`__cplusplus` 是唯一版本依据；未提供该宏时默认 C++17。版本号使用 `CppVersion::Cpp11/Cpp17/Cpp20/Cpp23` 常量。只有版本至少为 C++20 时才把模板声明前和函数 declarator 后的 requires 原文保存到 DeclarationInfo/Statement，旧版本仍只跳过。受限常量变量模板在同一版本条件下保存初始化式，供约束求值使用。Preprocessor 将实际编译器类型和版本通过 `CppEvaluationOptions` 传给 StatementBuilder 和 Resolver；StatementModel 不保存语言配置。即使存在约束文本，C++17 及更早版本仍忽略约束。
+约束只在表达式求值需要筛选候选或展开受限别名时计算，不在声明解析阶段实例化或求值。`__cplusplus` 是 C++ 标准值依据，未提供该宏时默认 C++17；`__STDC_VERSION__` 独立记录 C 标准，未知时不猜测。版本号使用 `CppVersion::Cpp11/Cpp17/Cpp20/Cpp23` 与 `CVersion::C99/C11/C17/C23` 等整数常量。`CppParsingOptions::supportsCppStandard()` 同时检查当前语言和最低版本，只有 C++20 及更高模式才把模板声明前和函数 declarator 后的 requires 原文保存到 DeclarationInfo/Statement，旧版本仍只跳过；C 模式不会因另一字段的数值误开启 C++ 约束。受限常量变量模板在同一条件下保存初始化式。Preprocessor 将唯一配置快照传给 StatementBuilder 和 Resolver；StatementModel 不保存语言配置。即使存在约束文本，C++17 及更早版本仍忽略约束。
 
-trait 与编译器内建分开组织。标准 trait 从 C++11 起启用，并按 GCC、Clang 各自的可用 trait 集合一次分派；Clang 集合额外包含当前支持的 triviality traits、copy/move/default constructible 和 libc++ 的 `__has_iterator_typedefs`。类型内建与常量内建也分别按 GCC、Clang 的实际支持集合选择，共有的 `__is_array` 在两个集合中分别登记，命中后不再重复判断编译器。
+trait 与编译器内建分开组织。标准 trait 从 C++11 起启用，并按 GCC、Clang 各自的可用 trait 集合一次分派；Clang 集合额外包含当前支持的 triviality traits、copy/move/default constructible 和 libc++ 的 `__has_iterator_typedefs`。类型内建与常量内建也分别按 GCC、Clang 的实际支持集合选择，共有的 `__is_array` 在两个集合中分别登记，命中后不再重复判断编译器。GCC 单参数圆括号类型内建 `__add_lvalue_reference`、`__add_rvalue_reference`、`__add_pointer`、`__remove_extent`、`__remove_reference`、`__remove_cv`、`__remove_cvref`、`__remove_pointer`、`__remove_all_extents` 由 `typeBuiltinsForCompiler` 进入 `resolveTypeInstance` 的 `applyTypeBuiltin` 纯类型变换（引用折叠、`void` 不加引用、剥引用后再加指针、剥顶层 cv 等规则与 GCC `finish_trait_type` 一致）；`parseTypeName` 与构造函数预判用按 `compilerType` 区分的 `isTypeBuiltin` 识别这些圆括号类型内建。尖括号多参数类型内建 `__type_pack_element<_Np, _Types...>` 在 `resolveSegments` 入口按单段名字直接处理：先用 `findParameterPack` 展开参数包实参，再用 `evaluateConstantValue` 求首个下标实参并做非负/越界检查，选中第 N 个类型实参后走 `resolveType` 与 `classInstanceFromResolvedType`。GCC 圆括号值 trait `__is_pointer`、`__is_reference`、`__is_const`、`__is_volatile`、`__is_function`、`__is_object`（`__is_object` 排除函数、引用与非顶层 cv 的 `void`）、`__is_convertible`（走 `strictPointerConversions=true` 的 `compatibleArgument`）以及成员指针三 trait `__is_member_pointer`/`__is_member_object_pointer`/`__is_member_function_pointer`（最外层 `MemberPointer` derivation，后随 `Function` derivation 为成员函数指针、否则为成员对象指针）由 `evaluateConstantValue` 按 `TypeInfo` 最外层 derivation 与顶层 cv（指针/MemberPointer 看 derivation.qualifiers，引用无顶层 cv，其余看 TypeInfo.qualifiers）直接求值；同路径还有整数返回的 `__array_rank`（统计最外层连续 Array derivation 个数）与类型内建 `__decay`（剥引用后数组退化为元素指针、函数退化为函数指针、其余剥顶层 cv，与 GCC `finish_trait_type` 的 `CPTK_DECAY` 一致），`__has_builtin` 同步放行。`applyTypeBuiltin` 的顶层 cv 清除只动指针/MemberPointer derivation 的 `qualifiers` 或非派生/数组的 `TypeInfo::qualifiers`，不清点积 cv。`parseTypeText` 探测裸 `(` 后 `parseFunctionSuffix` 未耗尽全部 token 时必须恢复游标再走 `parseDeclarator`，否则成员函数指针 `int (C::*)()` 会被截断丢 derivations。
+
+triviality 求值不再走按 `toString()` 比较参数的旧通用循环，而是由一组对齐 GCC `tree.cc`（`trivially_copyable_p`）、`class.cc`（`TYPE_HAS_COMPLEX_*`/`TYPE_CONTAINS_VPTR_P` 标志传播）与 `method.cc`（`is_trivially_xible`）的内部 helper 直接计算：`hasTrivialDestructorProperty`、`hasTrivialCopyMoveCtorProperty`、`hasTrivialCopyMoveAssignProperty`、`hasNonDeletedTrivialDefaultCtor` 区分“类型属性的平凡性”（`= delete`/隐式删除的拷贝赋值不破坏 `is_trivially_copyable`）与“真实表达式调用的平凡性”（`is_trivially_constructible`/`is_trivially_assignable` 还须析构非 deleted、选中构造或 `operator=` 非 deleted 且非模板非 user-provided、参数转换不经非平凡用户转换函数）；`hasTrivialDestructorProperty`/`hasTrivialCopyMove*Property` 同时处理引用成员、`const` 成员、数组元素、非静态成员 `HasDefaultInitializer` 与基类（含虚基类）递归及 vptr 规则，`__is_trivially_constructible` 对引用目标按引用绑定无函数调用判定（剥引用仅限子对象成员场景，不能剥顶层引用实参）。`trivialityClassDeclaration` 直接复用 `resolveTypeInstance` 返回的选中类声明、实例 `TypeInfo` 与实例绑定帧（含 `selectSpecialization` 选出的偏特化及其模式变量绑定），不再对 `decl` 直接做 `declarationBindings` 或手工拼合并帧；成员类型先在 `clsDecl` 作用域解析（支持 `_Stored_type` 等类内别名），失败回退父命名空间，基类名先在父命名空间解析、失败回退 `clsDecl`。special ctor/assign 形参是否属于当前类自身由 `isTrivialitySelfType` 按主模板声明指针（或 `fullName`）比较判定，不直接比较可能带模式实参文本的偏特化 `fullName`；裸注入类名参数（如 `const _Optional_payload&`）解析失败时由 `resolveTrivialityMemberParam` 用已解析的当前类实例 `selfType` 补全 derivations/qualifiers。非 `Defaulted` 且形参类型解析失败的 `operator=` 按非平凡处理，避免漏掉 `__conditional_t` 形参的用户自定义非平凡赋值（如 `std::pair::operator=`）。候选构建阶段的投机检查不污染最终胜出候选：候选循环中仅形参解析失败记入 `candidateListIncomplete`，其余临时 `trivialityIncomplete` 在选优前恢复为 `outerIncomplete || candidateListIncomplete`，最终由胜出函数的属性检查决定 `trivialityIncomplete`。`evaluateConstantValue` 在旧通用循环前直接处理 `__is_trivially_copyable`/`__is_trivially_constructible`/`__is_trivially_assignable`（GCC 与 Clang 后端均可求值）及 Clang 的 `__is_trivially_destructible`（走 `isTriviallyDestructibleType`，要求析构属性平凡且非 deleted）；`resolveConstantExpression` 中 `std::is_trivially_*` 标准 trait 直接按解析后的 `TypeInfo` 实参调用上述内部函数（修掉了旧映射 `is_trivially_assignable` 少一个参数与 `is_trivially_constructible` 不支持可变参的问题），GCC 的 `constantTraitsForCompiler` 同步加入这 9 个标准 trait 名。参数转换可调用性检查统一走 `parameterConversionForTriviality`（先做引用值类别与 cv 预检——非 const 左值引用不能绑右值、右值引用不能绑左值、不能降 const，再调 `classifyArgumentConversion` 并开启 `strictPointerConversions` 且拒绝解析后 `qualifiedName` 为空的形参；`classifyArgumentConversion` 自身不检查引用值类别），隐式 copy/move 候选同样先通过该转换过滤再按转换等级打分选优。属性递归只在完整检查到基类与非静态成员（排除 `children` 中 `kind==Variable` 的模板参数伪节点，即过滤 `templateParameters` 非空或 `command` 为空项）时才给出确定结果：遇到类声明找不到、`fillTrivialityClassParts` 失败（含含未归约常量表达式的策略基类无法 `resolveType`）或显式参数无法解析时，置位 `EvaluationContext::trivialityIncomplete` 并给保守值。`resolveConstantExpression` 的 `std::is_trivially_*` 分支调用内部入口后，只要 `!evaluation.trivialityIncomplete` 即直接返回短路结果（不再限制 `plainTypesOnly`）；一旦置位 `trivialityIncomplete`，`evaluateConstantValue` 对 `__is_trivially_*` 内建直接返回空串（Unknown），并在 `...::value` 后缀且 `evaluation.trivialityIncomplete` 时提前返回空串，不再落入 AST `integral_constant::value` 成员查找算出未经验证的 `false`/`0`。GCC 的 `__has_builtin` 对这 3 个 triviality 内建保持报 0（与 GCC 15.3 `-std=c++17` 差分对拍：494 项 `__is_trivially_*` 内建矩阵中 406 项给出确定值且 100% 一致、88 项保守 Unknown、0 错值；264 项 `std::is_trivially_*::value` 标准 trait 矩阵中 192 项确定且 100% 一致、72 项 Unknown、0 错值；剩余 Unknown 集中于 `std::variant`/`std::tuple` 的深层 `__select_index`/`__conditional_t`/`numeric_limits` 元编程链，按未达全矩阵一致不提前放行，`constantBuiltinsForCompiler` GCC 列表也不加这 3 个内建，历史评估见 `history/gcc-triviality-builtins-2026-12-27.md`）。GCC 本身无 `__is_trivially_destructible` 关键字（其对应内建为 `__has_trivial_destructor`），故 GCC `__has_builtin` 也不放行 `__is_trivially_destructible` 名；标准 trait `is_trivially_destructible` 通过 `isTriviallyDestructibleType` 求值，GCC 内建 `__has_trivial_destructor(...)` 则由 `evaluateConstantValue` 直接调 `hasTrivialDestructorProperty`（只检查析构平凡性、不要求非 deleted 或可访问，与 GCC 实测 `= delete` 返回 1、`void` 返回 0 一致）。
+
+模板参数包与相关常量求值通用规则：`readTemplateArguments` 支持空 `<>` 实参列表（返回 0 个实参并正常推进下标）；`matchFunctionCandidate` 将显式模板实参按 `parameterPack` 收进 `frame->parameterPacks`（空参数包也会在 `parameterPacks` 中保留空向量条目），并在多余显式实参无法消费时判不匹配；`parseTypeNameSegments` 的 `parseArgument` 先剥掉末尾 `...` 再 `parseTypeText` 判定是否为 Type pack 模式（外层 `(...)` 或 `::value` 结尾的 NonType pack 模式仍返回 `NonType`，该判断位于懒加载分支之前以保持结构匹配一致），`constantExpression` 保留含 `...` 的原始实参文本。`resolveSegments` 在裸 pack 实参之外还支持复合 Type pack 模式（如 `__enable_if_t<bool(_Bn::value)>...`）：基于 token 把模式中的参数包标识符（排除 `::` 后成员名）替换为各 pack 元素的类型/常量文本，展开结果拼串统一走最小空格 `joinExpressionTokens`（不拆开 `::`），展开元素解析失败直接 `return {}` 使 SFINAE 重载/偏特化回退到后续候选。`substituteDecltypeInner` 对 `decltype(...)` 内层表达式做基于 token 的模板类型/常量绑定与 `ident...` 参数包替换，`substituteTypePattern`（对 `decltype` 文本）与 `resolveTypeInstance` 的 `decltype` 分支（合并 `bindings` 父链后调用，保证基类与返回类型 `decltype` 都能代入 pack）共用该规则；`substituteTypePattern` 同步更新非 pack 实参的 `constantExpression` 并在有模板实参时同步 `qualifiedNameText`，避免下游按旧文本重解析；对 `Outer<T...>::member` 这类前段带模板实参的多段 `TypeInfo`（`TypeInfo::templateArguments` 只对应末段，不能当整体实参表替换），按 `parseTypeNameSegments` 逐段调用共享的单实参替换 lambda 后重建完整 `qualifiedNameText`（保留前导 `typename ` 与 `::`），并仅保留末段替换后的 `templateArguments`。`evaluateConstantValue` 支持变量模板参数包预展开（在变量类型预解析循环中经 `findParameterPack` 展开并清空 `qualifiedNameText` 以走 `templateArguments`）、`staticConstMember` 同时认 `declSpecifierProperties.Constexpr` 与 `StatementProperty::Constexpr`（statement builder 将 constexpr 写入 `properties`）、最前面的 `ident...` 常量表达式内参数包展开（空包同步去掉多余前导逗号）、`sizeof...(pack)`（精确 5 token 匹配 `sizeof ... ( ident )` 并取 `findParameterPack` 长度）与一元 `&&`/`||` 折叠表达式 `(expr op ...)`/`(... op expr)`（在剥掉整层外层括号后定位顶层 `...` 与 `&&`/`||`，收集内层引用的所有参数包并校验长度一致，逐元素替换 pack 标识符后以二元 `op` 递归求值，空包 `&&` 为 true、`||` 为 false），以及整体形如 `bool(expr)` 的函数式转换常量求值（用 `matchingBracketIndex` 确认括号包住整个表达式）。`__is_assignable` 由 `isAssignableType` 求值（与 `is_trivially_assignable` 共用候选选择骨架，但只要求选中赋值候选非 deleted 可调用，不要求 `defaulted` 或平凡转换，因此用户自定义非平凡赋值仍返回 `true`）；标准 trait `is_assignable`/`is_copy_assignable`/`is_move_assignable` 已加入 GCC `constantTraitsForCompiler` 并在 `resolveConstantExpression` 直接调 `isAssignableType`。triviality 辅助函数里的 `operator=` 拷贝/移动判定通过 `isTrivialitySelfType` 要求参数对应类为该成员所属类自身（`operator=(nullopt_t)` 等普通重载不计入也不抑制隐式声明），成员类型先在 `clsDecl` 作用域解析以支持类内别名/嵌套类型、失败回退命名空间，隐式 move 赋值删除状态在未声明隐式 move 赋值时回退到 copy 赋值删除状态。
 
 函数 trailing return 必须同时写入 `TypeInfo::qualifiedName` 和 `qualifiedNameText`，不能残留 auto。直接以 `decltype(expr)` 声明的返回类型也必须正常进入 DeclSpecifier，不得因后随 `(` 而被误判为构造函数。Evaluator 保存当前模板绑定帧，函数候选匹配通过 outer bindings 使用它，因此 decltype 内的 `declval<T>()` 及同类调用不会丢失外层实参。引用折叠仍由通用类型变换完成，不对 declval 添加名称特判。
 
 约束求值采用 `Satisfied / Unsatisfied / Unknown` 三态。只有明确不满足时才排除候选；未知候选保持可行，因此未知与可行候选并存时仍按歧义返回未解析结果。函数自身约束在参数和模板绑定完成后检查；别名约束在建立别名自身绑定后、展开目标类型前检查。两者均只使用一次求值的绑定帧和递归状态，不回写模型。约束参与同签名函数的声明合并判定，不同约束的重载不得合并；同一约束的声明与定义按 token 序列比较，忽略空白差异。
 
-当前只支持布尔/整数字面量、括号、`!`、`&&`、`||`、整数 `==`/`!=`、已有常量 trait、受限常量变量模板及既有特化匹配，以及实际需要的编译器内建。`__is_array` 按数组 derivation 计算，不根据标准库名称或候选顺序特判。`__is_constructible` 通过实际构造函数或隐式构造匹配计算；copy/move/default constructible 分别使用对应的引用变换或无参数构造。`__is_invocable_r_v` 先求实际调用，再检查返回类型转换。`__and_`、`__or_`、`__not_`、`__all` 逐项计算并短路，支持当前需要的非类型 pack 展开；alias 展开后的逻辑求值必须使用 alias 定义处的词法作用域，不能在调用方作用域解析其未限定名称。普通类的静态 `value` 成员也按实际类实例和继承绑定求值，不走变量模板兜底。约束原文直接从已有 token 原文截取，不逐 token 拼接；求值时才 tokenize。
+当前只支持布尔/整数字面量、括号、`!`、`&&`、`||`、整数 `==`/`!=`、已有常量 trait、受限常量变量模板及既有特化匹配，以及实际需要的编译器内建。`__is_array` 按数组 derivation 计算，不根据标准库名称或候选顺序特判。`__is_constructible` 通过实际构造函数或隐式构造匹配计算，且当显式构造函数（如默认构造）存在但均不匹配单参数调用、类无用户自定义拷贝/移动构造函数时，回退检查隐式拷贝构造函数（`compatibleArgument` 可转换），修复只有用户自定义默认构造或拷贝赋值的类被判为不可拷贝构造的问题；copy/move/default constructible 分别使用对应的引用变换或无参数构造。`__is_invocable_r_v` 先求实际调用，再检查返回类型转换。`__and_`、`__or_`、`__not_`、`__all` 逐项计算并短路，支持当前需要的非类型 pack 展开；alias 展开后的逻辑求值必须使用 alias 定义处的词法作用域，不能在调用方作用域解析其未限定名称。普通类的静态 `value` 成员也按实际类实例和继承绑定求值，不走变量模板兜底。约束原文直接从已有 token 原文截取，不逐 token 拼接；求值时才 tokenize。
 
 这些 trait 的语义层直接接收 `TypeInfo` 和结构化实参列表，GCC 与 Clang 共用，不按编译器复制算法。只有输入仍为表达式原文时才由适配层解析一次；标准 trait 包装不再把已解析类型序列化为内建调用文本。类/lambda 可调用对象直接通过 `invokeMember` 求值，不再拼接 `declval` 调用表达式；选中调用的异常规格直接读取 `EvalResult` 中的 invocation 和绑定帧。所有直接语义接口仍返回三态结果，未知参数类型不得进入确定 false 的候选匹配。
 
@@ -275,7 +279,7 @@ trait 与编译器内建分开组织。标准 trait 从 C++11 起启用，并按
 - 完整重载决议、隐式转换序列和模板特化排序的完整规则；
 - 通用 constexpr 求值和任意模板元编程；
 - 超出当前逻辑 trait 非类型实参场景的通用 parameter pack 展开、包索引和依赖包的复杂返回类型；
-- CTAD、deduction guide 求值；
+- 完整 CTAD 重载决议（当前仅支持构造函数隐式 guide 与显式 guide 的基础推导，见 `cppparser-design.md`）；
 - 函数体模板实例化、auto 函数返回类型的通用函数体推导；
 - 完整表达式 AST 或实例化 Statement 树；
 - shared_ptr/unique_ptr 数组形式的验收；
@@ -303,7 +307,7 @@ trait 与编译器内建分开组织。标准 trait 从 C++11 起启用，并按
 
 `TypeInfo::declaration` 始终表示展开后的实际声明；`aliasDeclaration` 仅以弱引用保留求值经过的别名，供 parser tip 选择显示名称。该元数据不改变默认 `toString()`、类型身份、绑定或候选匹配，也不作为不同语义类型的区分依据。alias 目标重建时递归继承对应模板实参的显示元数据；别名直接映射模板形参时优先采用绑定实参中的别名，只有不存在时才回退到当前 alias，避免把 `value_type` 覆盖到实际 `std::string` 上。
 
-Eval 创建 Lambda 的路径已删除。`allowModelChanges` 仅表示构建期间模型仍在变化，用于禁用相关查询缓存，不授权 Eval 增删 Statement 或修改既有声明。Lambda 的位置映射缺陷及验证见 `history/implementation-review-2026-11-25.md` 的 D10。
+Eval 创建 Lambda 的路径已删除。`allowModelChanges` 仅表示同一 EvaluationContext 生命周期内模型仍会增删，用于禁用相关查询缓存，不授权 Eval 增删 Statement 或修改既有声明。Builder 的 auto 初始化求值使用独立上下文且求值期间模型只读，因此不设置该标志。Lambda 的位置映射缺陷及验证见 `history/implementation-review-2026-11-25.md` 的 D10。
 
 代码分析阶段应当填写的声明事实由 Statement 保存，包括模板形参、默认实参原文、原始类型、
 基类，以及外层特化语法模式 `templatePattern`。模式直接由声明阶段已有 token 构造，不绑定实际实参、
@@ -319,6 +323,8 @@ Eval 创建 Lambda 的路径已删除。`allowModelChanges` 仅表示构建期�
 - 最前面的 `typename`、elaborated type 关键字和全局 `::`；
 - 每一段自己的名字和模板实参；
 - 段间的 `::` 和可选 `template` 关键字。
+
+`TypeNameSegment::elaboratedKind` 保留 class/struct/union/enum 语境。普通名称查找与 elaborated 查找使用不同候选规则：`struct Other` 不得通过名为 Other 的 typedef/using 间接取得实际类型；C 的普通 `Node` 可取得 typedef，而 `struct Node` 必须取得 tag。class/struct 可引用非 union Class，union/enum 必须匹配实际类别。该类别进入声明查询缓存键，普通命中不能污染 elaborated 查询。表达式引用提取保留这些前缀，C Rename 禁止 tag 与 Alias 仅因声明范围相同而互相匹配。
 
 现有 `qualifiedName` 保留当前查找语义，现有 `templateArguments` 只用于当前单段实体化路径，
 不得把它当作完整多段限定名的实参集合。完整原文是后续模板求值的输入，统一通过轻量
@@ -352,10 +358,12 @@ expression eval 按需把完整原文 tokenize 为临时 `TypeNameSegment` 列�
 若结构化 `TypeInfo` 已带有实参，也必须同步标记为显式实参，不能仅因名称原文省略了 `<...>` 就按无实参处理。
 
 `parsedTypeTexts` 保存成功的纯声明文本解析，`parsedTypeNames` 保存已实体化实参的分段结果，
-`parsedTypePatterns` 保存实参仍为原文的惰性分段结果。它们在派生求值上下文间共享，但失败结果不缓存。
-`materializeTemplateArguments()` 直接消费分段实参，不再启动第二套 tokenizer/parser。纯限定名、多单词
+`parsedTypePatterns` 保存实参仍为原文的惰性分段结果。它们在派生求值上下文间共享，但失败结果不缓存。`bindingFrames` 的键为结构体 `{declaration, lexicalParent, instanceText}`（指针字段加类型文本），`resolvingTypes` 递归保护集合的键为 `{typeString, context, owner}`，均直接哈希结构体成员，不拼接含十六进制地址或分隔符的长 `QString` 键。接收外部 `EvaluationContext` 指针的包装函数仅在外部传入空指针时才用 `std::optional` 惰性构造本地回退上下文，不在每次包装调用时无条件构造整套缓存表和环境变量列表；`EvaluationContext` 默认构造在 `REDPANDA_PARSER_DISABLE_CACHES` 为空时直接跳过 `split`。
+`materializeTemplateArguments()` 与 `materializeTemplateArgumentPatterns()` 直接消费分段实参，不再启动第二套 tokenizer/parser；二者只取末段 `segments.last()` 的实参（末段有 `<...>` 时），对 `Outer<T>::member` 这类末段无模板实参的多段名保持 `templateArguments` 为空，不把外层 `<T>` 错填给末段成员。纯限定名、多单词
 内置类型和前导 cv 的 `parseTypeText()` 也复用同一分段结果；普通解析使用 eager 分段，特化子实参匹配
-使用 lazy 分段，普通实参与惰性模式使用不同表，不能混用。
+使用 lazy 分段，普通实参与惰性模式使用不同表，不能混用。不含 `<` 且各段均为普通 ASCII 标识符、不含
+`const`/`volatile`/`typename`/`class`/`struct`/`union`/`enum`/`template` 的纯限定名（含可选前导 `::`）
+在分段缓存未命中时直接按 `::` 切片生成单段/多段 `TypeNameSegment` 并写缓存，不启动 `CppTokenizer`。
 
 类作用域内的 injected-class-name（例如 `vector<T>` 定义内单独写 `vector`）表示当前实例化，复用当前类
 绑定帧中的实参；只有未显式写出实参列表时才适用。普通类名查找不要求实例化：Class/Enum 的表达式结果
@@ -477,7 +485,7 @@ struct TemplateBindingFrame {
 
 偏特化不能按上述位置规则直接绑定，必须先通过特化匹配从实际实参推导它自己的形参。
 
-显式实参的类型只在限定名分段解析时实体化一次。`declarationBindings()` 接收的 `TypeInfo` 必须已经携带解析后的结构化实参，它只按位置消费这些实参并补充默认实参，不得再次解析显式实参。`resolveSegments()` 和 `resolveTypeInstance()` 直接返回完整 `ClassInstance`；`classInstance()` 只是该入口的包装，不得先解析类型再重建实例。这样每一层模板绑定只处理自己新增的默认实参，避免沿别名和依赖基类链重复展开相同类型。
+显式实参的类型只在限定名分段解析时实体化一次。`declarationBindings()` 接收的 `TypeInfo` 必须已经携带解析后的结构化实参，它只按位置消费这些实参并补充默认实参，不得再次解析显式实参。无名模板形参（`parameter.name` 为空，如 `template<typename T, bool, typename... Ts>` 中的 `bool`）不写入 `values[""]`/`parameterPacks[""]` 以免互相覆盖；`selectSpecialization()` 重建主模板位置实参表时对无名非 pack 参数按位置从 `primary.type.templateArguments`（不足时按 `defaultArgumentText` 经 `resolveArgument` 补齐）取值、无名 pack 按位置消费剩余显式实参。`matchSpecialization()` 支持尾部参数包偏特化模式（如 `Layer<int, Ts...>` 匹配 `Layer<int,double,char>` 和 `Layer<int>`）：由于 `CppDeclarationParser::parseTemplateArguments` 把 `_Types...` 解析成 `constantExpression` 为空的 Type 实参，仅当 `templatePattern.qualifiedNameText` 含 `...` 时才用 `parseTypeNameSegments` 从原文恢复带 `...` 的实参列表（不含 `...` 的模式不可能有 pack 实参，直接沿用 `pattern.templateArguments`，避免在重载/SFINAE 的每次 `matchSpecialization` 调用上重复解析分段文本）；识别出属于偏特化 `parameterPack` 形参的 pack 模式后要求其为最后一个模式实参（非尾部 pack 模式返回 `NoMatch`），固定前缀逐个 `matchArgument`，剩余实参校验 Type/NonType kind 后捕获进 `packs[packName]`（重复同名 pack 时校验元素一致）。`resolveSegments()` 和 `resolveTypeInstance()` 直接返回完整 `ClassInstance`；`classInstance()` 只是该入口的包装，不得先解析类型再重建实例。这样每一层模板绑定只处理自己新增的默认实参，避免沿别名和依赖基类链重复展开相同类型。
 
 ### 2. 类型替换与限定名解析
 
@@ -552,7 +560,7 @@ const 数量猜测。后续设计至少需要区分“声明结构相同、cv �
 4. 在基类实例中继续查找成员，并返回成员所属的基类 `ClassInstance`；
 5. 成员类型和成员函数返回类型只在它自己的所属环境中解析。
 
-直接成员优先于继承成员，继承访问控制和构造函数/析构函数不继承等现有规则保持不变。
+直接成员优先于继承成员，继承访问控制和构造函数/析构函数不继承等现有规则保持不变。表达式求值中 `this` 的类型沿词法 `parentScope` 链找最近的 `Class` 作用域生成该类实例再加指针 derivation（不取外层函数 Statement 的返回类型），使成员函数内 `this->member` 与普通成员访问走同一解析路径。类成员函数体内未限定标识符沿词法父链查找时，类作用域在直接 `children` 未命中后会通过 `resolveMembersOfClass` 回退补查基类继承成员（非类作用域仍只查直接 `children`），使裸写的继承字段/方法名与 `this->`/`d->` 成员访问解析到同一 Statement。
 查找到重载函数时返回候选列表，不能由第一个同名成员遮蔽其余候选。当前有限成员选择只额外处理
 函数 const 后缀：const 接收对象排除非 const 非静态成员；非 const 接收对象优先选择非 const
 重载，没有时才使用 const 重载。完整 cv/ref 重载决议仍不在本轮范围内。
@@ -664,9 +672,11 @@ alias 目标、函数返回类型和成员类型不得先退回 `TypeInfo` 再�
 - StatementBuilder 的 auto 初始化及随后的 range 类型操作，它们属于同一次初始化求值。
 
 `EvaluationContext` 是可供上述调用方传入的求值输入类型；具体临时结果仍由 resolver 和绑定帧内部持有，
-不要求 IDE 消费端接触。`allowModelChanges` 由 `mParsing` 决定；StatementBuilder 直接构建声明时显式允许，
-普通 IDE 查询禁止修改模型。`evaluateLambda()` 可以复用 parse 阶段已登记的 Lambda Statement，查询期如果
-对应 Statement 不存在则求值失败，不得为了补全临时结果而新建 Statement。模型不需要为此增加 revision。
+不要求 IDE 消费端接触。`allowModelChanges` 只由“该上下文生命周期内模型是否还会增删”决定，而不是由是否处于
+整个 Parse 阶段决定。StatementBuilder 的每次 auto 初始化使用独立上下文，求值期间模型只读，因此保持 false；
+确实会在上下文生命周期内修改模型的路径才设置为 true。`evaluateLambda()` 可以复用 parse 阶段已登记的 Lambda
+Statement，查询期如果对应 Statement 不存在则求值失败，不得为了补全临时结果而新建 Statement。模型不需要为此
+增加 revision。
 
 现有 public 单方法查询保留包装：调用方没有提供上下文时创建局部上下文；表达式求值路径必须传入顶层
 上下文，不能在 `resolveMember()`、`invokeFunctionCandidate()` 等每层重新创建。上下文随顶层求值结束销毁，
@@ -676,9 +686,10 @@ alias 目标、函数返回类型和成员类型不得先退回 `TypeInfo` 再�
 `selectedSpecializations`，以及声明和成员查询结果 `declarationResults/memberResults`。前四类依附于既有声明、
 不可变实参和词法父帧；后两类以作用域身份、完整名称和 `typesOnly` 组成的结构化 `LookupKey` 为键，
 命中和 miss 都保存，生产路径不拼接 cache key 字符串，只有 trace 才生成文本键。
-声明/成员 memo 只在 `allowModelChanges=false` 的查询期启用，构建期禁用，因此不需要引入 StatementModel
-修改代次。若后续把 memo 扩大到允许模型修改的构建期，才需要增加单调代次并在模型修改后废弃旧结果，
-不能提前为未实现的缓存扩大模型接口。
+声明/成员及 ResolvedType memo 只在 `allowModelChanges=false` 的只读期间启用；Builder 单次 auto 求值也满足这一
+条件。其它会在上下文生命周期内修改模型的构建路径仍禁用缓存，因此不需要引入 StatementModel 修改代次。若后续
+把 memo 扩大到允许模型修改的构建期，才需要增加单调代次并在模型修改后废弃旧结果，不能提前为未实现的缓存扩大
+模型接口。
 
 上下文包含当前活动递归栈、操作预算和上述局部临时结果。活动递归栈用于检测循环，已完成的复用结果
 不得与活动栈混用。所有语法和语义 memo 都必须保留 attempt/hit 与来源统计；cache 只复用已证明必要且
@@ -697,7 +708,8 @@ alias 目标、函数返回类型和成员类型不得先退回 `TypeInfo` 再�
 
 第一版可以使用规范化结构文本生成键，先保证正确性；若键生成本身成为热点，再替换为结构化 hash，
 不得退回只按 `TypeInfo::toString()` 或 Statement 指针缓存。相同文本在不同绑定环境中可以是不同类型，
-相同声明在不同实参下也必须产生不同条目。
+相同声明在不同实参下也必须产生不同条目。`resolve()`/`resolveInstance()` 对空 TemplateBindings 直接传递空帧，
+使同一上下文中的无绑定解析具有稳定缓存身份；非空绑定仍创建带 revision 的显式帧，不把不同帧仅按文本相同合并。
 
 memo 值使用本次求值内的临时对象：`TypeInfo`、`ClassInstance`、`MemberResolution`、不可变绑定帧、
 Statement 引用和常量表达式结果。StatementModel 在求值期间由现有锁保护，因此其中的 weak 引用有效；

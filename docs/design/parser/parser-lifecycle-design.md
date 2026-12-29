@@ -66,13 +66,15 @@ reconfigureCppParser
   → 连接所需信号
 ```
 
+`addIncludePath` 等 Configuration 配置接口只在该 reset 后配置流程或对象首次解析前调用；已有缓存结果的活动 Parser 不得在 `parseFileBlocking` 前脱离 reset 增量调用（`parseFileBlocking` 的未变化快路径只按文件版本/mtime 去重，不为临时配置变更兜底）。
+
 `Project::reconfigureParser()` 随后应用 project files，并把项目 include 目录并入 Parser 的统一有序 include paths，保持项目目录先于编译器目录。通用配置入口不了解 Project；项目文件配置不放入 Registry。
 
 `reparseActiveProject()` 固定执行 Project 配置重建并重解析当前 Editor，不遍历所有项目 TU。`resetParserProjectFiles()` 和独立的 include 清理接口不属于该流程。
 
 ### 按需重解析与多 TU 缓存
 
-`parseFile(file, context)` 是强制和按需重解析的统一入口，不再保留 force/non-force 两套语义。只有请求的 file/context 与当前生效组合相同、当前 root/context 及其 include 闭包的 FileInfo 完整，并且闭包内编辑器版本或磁盘 mtime/size 均未变化时才能跳过。切换 TU 时即使目标 FileInfo 仍存在，也不能据此直接跳过。
+`parseFile(file, context)` 是强制和按需重解析的统一入口，不再保留 force/non-force 两套语义。只有请求的 file/context 与当前生效组合相同、当前 root/context 及其 include 闭包的 FileInfo 完整，并且闭包内编辑器版本或磁盘 mtime/size 均未变化时才能跳过。非阻塞入口 private `parseFile` 在 `mParsing` 忙或已有阻塞等待者（`mBlockingWaiters > 0`）时写 `mLastParseFileCommand` 并立即返回 `false`；public 成员 `parseFileBlocking(file, context, updateView)` 是同步阻塞入口（static `parseFileBlocking` 原签名保留并转发到它），在 `mMutex` 锁内循环认领 `mParsing` 后同样调用共用执行体 `doParseFile` 并遵守同一未变化去重规则。切换 TU 时即使目标 FileInfo 仍存在，也不能据此直接跳过。
 
 内存内容通过成对配置的文件读取和版本回调提供；读取回调同时返回内容与本次版本，版本回调用于不读取全文的变化检查。可变化的内存内容必须提供真实递增版本，纯磁盘文件使用 mtime/size。Replay 失效和 parse 跳过复用同一文件变化判断，但 `hasChangedFiles()` 不承担 FileInfo 完整性语义。
 
@@ -107,6 +109,10 @@ Compiler 的 Parser 是准备 autolink 参数的必需输入。Compiler 任务�
 
 实际解析期间不能全程持锁，否则 `resetForReuse()` 无法及时设置停止状态，public 查询也不能快速返回。解析停止和清理必须在发布结果前完成。
 
+`parseFile`（非阻塞认领）与成员 `parseFileBlocking`（阻塞认领）在 `mMutex` 锁内完成 `mParsing` 置位和 `updateSerialId()` 后，出锁调用私有 `doParseFile`（自身不加锁、不负责认领状态）；`doParseFile` 收尾 RAII 在 `mMutex` 锁内复位 `mParsing=false` 并发出 `parseFinished`，后台线程的 `mParsing` 复位不依赖 GUI 事件循环。
+
+成员 `parseFileBlocking` 认领成功时同时执行 `mLastParseFileCommand.reset()`（同步优先级最高、旧 pending 作废），不写入也不消费 pending 队列；未抢到 `mParsing` 时在锁外 `msleep(10)` 重试，不调用 `processEvents()`。`mLockCount > 0`、`mEnabled == false` 或应用退出标志置位时立即返回 `false`。阻塞入口在等待期间通过 `mBlockingWaiters`（RAII 保证所有返回路径递减）登记等待者；非阻塞 `parseFile` 忙判断同时检查 `mBlockingWaiters > 0`，防止持续到达的新非阻塞请求抢占 `mParsing` 把阻塞请求饿住。
+
 以下事项不能用一次入口加锁代替分析：
 
 - `statementList()` 等活动引用的合法使用时限；
@@ -129,6 +135,8 @@ CppParser 有两个独立原子标志：
 仅实例级停止时，本次结果不完整，Parser 在 `mParsing=false` 和 `parseFinished` 之前清空分析结果并保留配置。应用退出标志为真时不清理半成品，最终按退出析构策略处理。
 
 Editor 隐藏时调用实例级停止接口，不等待后台线程结束；显示后调用 `reparse()`，由 Parser 判断是否能跳过。若隐藏后很快重新显示，沿用 pending command 处理显示请求。
+
+`MainWindow::openFile()` 激活已打开 Editor 时按文件名判断当前文件是否变化。Goto、ClassBrowser、搜索、书签、断点和调试堆栈等同文件导航只切换视图、焦点和 caret，不显式发起 reparse，因而不触发 ClassBrowser 重建或重排；跨文件和新文件激活保留解析流程。同一文件在 split view 间切换也按同文件处理。fileType/contextFile 的实际变化仍由各 setter 的既有解析逻辑处理，外部文件变更继续使用独立 loadFile 流程。
 
 批量打开和关闭复用 EditorManager 的嵌套 `beginUpdate()` / `endUpdate()`：
 
@@ -188,6 +196,7 @@ MainWindow 的退出顺序：
 - 栈上 Session 重复 preprocess 自动刷新，Registry 与 Configuration 保持。
 - clear/reset 后的 Registry、配置和 hard-define Statement 符合各自契约。
 - public Statement 查询在解析中按类型返回空结果，内部 `do*` 不重复加锁。
+- 成员 `parseFileBlocking` 在已有解析占用时不把同步请求丢进 pending 提前返回，返回时目标文件解析已执行完成；存在阻塞等待者时新非阻塞 `parseFile` 不抢占 `mParsing`。
 - 实例级停止在 parseFinished 前清除不完整结果；应用退出不清理半成品。
 - 普通析构使外部 statement/fileInfo weak_ptr 失效；退出析构时有意的资源保留可由 weak_ptr 验证。
 - ClassBrowser 的 weak_ptr 不阻止 Parser 析构，过期后安全清空或返回。

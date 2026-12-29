@@ -23,7 +23,9 @@
 | 语法形式 | 状态 | 覆盖与边界 | 主要证据 |
 | --- | --- | --- | --- |
 | 普通变量、函数声明和定义 | 支持 | 全局、namespace、类成员和局部声明 | `test_cppreference_function_syntax`、`test_cppreference_class_syntax` |
+| `$`、Unicode XID 标识符 | 支持 | 首字符接受 `_`、`$`、`XID_Start`，后续字符接受 `$`、`XID_Continue`；覆盖 BMP、组合字符、非 BMP 代理项对、宏、Statement、Syntaxer、字面量后缀和 Rename 完整校验 | `identifiers.cpp`、`test_unicode_and_dollar_identifiers`、`test_unicode_and_dollar_macros`、`test_identifier_code_point_lengths`、`test_rename_dollar_and_unicode_identifier` |
 | 同一声明的多个 declarator | 支持 | 包括成员函数及各自函数后缀 | `test_parse_member_function_declarators`、`declarators.cpp` |
+| class/struct/union/enum 定义后的 trailing init-declarator-list | 支持 | 复用普通声明的初始化器与多 declarator 解析；覆盖花括号、括号、等号、指针、嵌套逗号、typedef 及后续声明边界，保持类型 bodyRange 和成员 scope | `test_syntax_trailing_declarator_initializers`、`test_statement_builder_class_trailing_initializer_preserves_body_scope` |
 | 指针、左值/右值引用 | 支持 | 保留有序 derivation 和 cv/ref | Declarator 组件测试 |
 | GNU `__restrict` / `__restrict__` 指针限定 | 部分支持 | 正确消费并保留函数声明和参数；不建立 restrict 语义模型，C `restrict` 不在本项承诺范围 | `test_gnu_attributes_before_function_declarations` |
 | 数组、函数指针和复杂嵌套 declarator | 支持 | 包括返回函数指针和多维/参数嵌套 | `declarators.cpp`、`functions.cpp` |
@@ -40,7 +42,7 @@
 
 | 语法形式 | 状态 | 覆盖与边界 | 主要证据 |
 | --- | --- | --- | --- |
-| class/struct、嵌套类型和成员声明 | 支持 | 包括声明中同时定义嵌套类型和变量 | `classes.cpp` |
+| class/struct、嵌套类型和成员声明 | 支持 | 包括嵌套类型变量、elaborated type、自引用成员，以及 C/C++ 同名 typedef、独立前置 typedef 和 `Node, *PNode` 多 declarator | `classes.cpp`、StatementBuilder typedef 场景、补全与 Rename 测试 |
 | 构造函数、析构函数和成员运算符 | 支持 | 包括类内外定义、构造初始化和 `operator()` | `test_parse_operator_declaration`、类语法及导航测试 |
 | public/protected/private 和虚函数 | 支持 | 访问控制、override 和继承可见性分别验证 | `TestWidgets`、Resolver 成员测试 |
 | 单级/多级继承和 using 引入基类成员 | 支持 | 按需查找，不复制基类 children | `classes.cpp`、继承成员测试 |
@@ -73,7 +75,7 @@
 | parameter pack 求值与展开 | 部分支持 | 只支持当前明确验收的绑定/展开；复杂依赖包返回类型不属于完整支持 | `cpptype-evaluation-design.md` 的范围限制 |
 | `extern template` | 部分支持 | 按显式实例化声明消费并保留 extern；实例化语义不展开 | `test_extern_template_class_declaration`、真实标准库场景 |
 | SFINAE、通用 detection idiom | 不支持 | 仅支持明确验收的有限形式，不实现通用替换失败规则 | `cpptype-evaluation-design.md` |
-| CTAD / deduction guide 求值 | 不支持 | guide 语法可消费但不生成 Statement，也不进行 CTAD | `cppparser-design.md` 的 CTAD 边界 |
+| CTAD / deduction guide 求值 | 部分支持 | 类模板构造隐式 guide 和显式 guide 的普通花括号/圆括号/等号初始化可推导为具体类型（如真实 STL `std::pair`、用户类模板，结果必须完全具体化）；guide 不生成 Statement 或 children；`initializer_list` 特有过载决议、参数包构造推导、包大小常量表达式（如 `array<T, sizeof...(U)>`）和别名模板 CTAD 不支持并回退裸类名 | `test_cpp17_ctad`、`test_standard_library_ctad` |
 
 ## 6. Lambda、语句与控制流
 
@@ -84,10 +86,10 @@
 | trailing return 和有限返回类型推导 | 部分支持 | 显式返回优先；复杂控制流、多返回合并不完整支持 | Lambda/Eval 测试 |
 | 函数实参及普通表达式中的嵌套 lambda | 支持 | 建立形参、局部声明、bodyRange 和导航作用域 | `test_lambda_function_argument_scope`、`test_nested_lambda_function_argument_scope` |
 | 普通 Block、声明与表达式语句 | 支持 | 不建立表达式 AST；声明和表达式按上下文区分 | `TestCppParser` |
-| if/switch/for/while/do、跳转和标签 | 部分支持 | 代表性控制流和标签已覆盖；所有声明语境组合不视为完整 | Parser/Editor 测试 |
-| range-for | 支持 | 容器、数组、引用、属性、init-statement、typedef/using | `test_cppreference_range_for_syntax` |
+| if/switch/for/while/do、跳转和标签 | 部分支持 | 代表性控制流和标签已覆盖；if（含 `if constexpr`）/switch init-statement 变量在各自控制块内可见；`if constexpr` 条件解析与普通语句块结构已覆盖；其它所有声明语境组合不视为完整 | `test_cpp17_switch_init_and_structured_binding_scope`、`test_cpp17_if_constexpr`、Parser/Editor 测试 |
+| range-for | 支持 | 容器、数组、引用、属性、init-statement、typedef/using、结构化绑定循环变量及类型 | `test_cppreference_range_for_syntax`、`test_cpp17_structured_binding_types` |
 | try/catch 和函数 try block | 支持 | catch 有独立局部 Block 和异常参数 | `functions.cpp`、作用域测试 |
-| 结构化绑定声明 | 部分支持 | 声明语法和绑定名可见性已覆盖；绑定名仍主要是 auto 类型，三类完整推导未实现 | `test_cppreference_structured_binding_syntax` |
+| 结构化绑定声明 | 部分支持 | `auto`/`auto&`/`const auto&`/`auto&&`、普通/if/switch/range-for 作用域及绑定名类型推导（C 数组元素、聚合非静态直接成员按源位置及模板实参替换、`std::tuple`/`std::pair`/`std::array`）；用户自定义 tuple_size/tuple_element 协议、仅含基类成员的聚合分解未支持，回退 auto | `test_structured_bindings`、`test_cpp17_switch_init_and_structured_binding_scope`、`test_cpp17_structured_binding_types` |
 
 ## 7. 有限 C++20 语法与 range/view
 
@@ -101,7 +103,23 @@
 | `views::elements<N>` 等其它 view | 部分支持 | 仅覆盖明确注册和测试的操作，不从名称推导任意 view |
 | modules、协程等其它 C++20 文法 | 未覆盖 | 不属于当前代表性语法验收范围，不作支持承诺 |
 
-## 8. 使用与更新规则
+## 8. 语义与推导层面的既有边界（对补全/重构的影响）
+
+以下各项的语法本身都能消费并建立对应 Statement/作用域，限制在类型推导或重载语义层面。理解其用户可见影响的两条机制：
+
+- **成员补全**（`codecompletionpopup.cpp`）：对 `obj.`/`obj->` 求值后取 `ownerStatement.type.declaration.lock()` 作为目标类 Statement，为空则直接不弹成员；非空调 `resolveMembersOfClass` 列出类成员。因此类型为 `auto` 时第一级成员列表直接消失，而裸类模板名但实参未绑定时成员名仍在、成员返回类型替换受影响。
+- **Rename / 查找引用**（`src/refactor/cpprefactor.cpp`）：对每个标识符提取表达式并调 `parser->findStatementOf`（内部走 `doEvalExpression`），`matchesTarget` 先比对 Statement 身份/共享 occurrence；当 `tokenStatement` 解析为空且名字相同时退化为 `declarationNamePosition`（名字 + 位置判定），不再按成员所属类精确过滤。
+
+| 语义/推导边界 | 代表场景 | 对补全的影响 | 对 Rename / 查找引用的影响 | 详细约定 |
+| --- | --- | --- | --- | --- |
+| 普通 `auto` 函数体返回类型不推导（含 `if constexpr` 多分支返回合并；trailing return 已支持） | `auto x = makeObj(); x.` 或 `makeObj().` | `x.`、`makeObj().` 的 `type.declaration` 为空，成员列表弹不出；参数提示 function tip 不受影响 | 对 `makeObj` 函数本身按名/参数定位基本正常；通过 `x.foo` 访问的成员解析不到成员 Statement，退化为名字+位置匹配 | `../cppparser-design.md`“auto 类型推导与结构化绑定的边界” |
+| CTAD 复杂形式回退裸类名（`initializer_list` 特有过载决议、参数包构造推导、包大小常量表达式、别名模板 CTAD） | 裸 `std::vector` 等回退变量 `v` | 第一级 `v.` 成员名列表基本仍在；模板成员返回类型未替换（保留形参名），`v.front().` 等下一级链式补全易断、类型提示含未替换形参名 | 精确成员 Statement 解析失败时退化为名字匹配，同名成员归属精度下降 | `../cppparser-design.md` CTAD 段、`test_standard_library_ctad` |
+| 结构化绑定剩余类型回退 `auto`（用户自定义 `tuple_size`/`tuple_element` 协议、仅基类成员聚合分解；C 数组、普通聚合直接成员、`std::tuple`/`pair`/`array` 已支持类型推导） | 自定义 tuple-like 绑定变量 `x` | 回退项 `x.` 弹不出成员；已支持三类推导的绑定名成员补全正常 | 绑定名 `x` 本身按局部作用域查找基本正常；`x.member` 成员解析退化为名字匹配 | `../cppparser-design.md` 结构化绑定段 |
+| 通用 SFINAE、完整重载决议与偏特化排序（候选并列 `tied` 时调用返回类型为空） | SFINAE 密集模板函数、`obj.overloadedCall().` | 直接 `obj.` 成员列表仍在；`overloadedCall()` 返回结果上的下一级链式补全易断；function tip 仍列候选重载供切换 | 重载函数本身的精确定位下降（候选并列或选错重载时按名字/kind 兜底，同名不同参重载可能串扰）；普通非重载符号影响小 | `../cpptype-evaluation-design.md` 范围边界 |
+
+另外，C++17 纯文法已经实测覆盖：`u8` 字符字面量、hexfloat、数字分隔符、`template<auto N>`、模板模板参数用 `typename`（含参数包形式）、折叠表达式、`[*this]` 捕获、`constexpr` lambda、`inline namespace A::B` 嵌套简写、`[[fallthrough]]`、declarator 名后属性及 `namespace` 后属性位置。C++20 文法（`concept` Statement、`requires` 完整语义、modules/协程等）见第 7 节，不在上述 C++17 边界内。
+
+## 9. 使用与更新规则
 
 1. 新增语法缺陷时，先加入最小资源和 Statement/作用域断言，再更新对应行。
 2. “支持”必须能指出实际测试；没有测试时标记“未覆盖”，不凭实现分支名称推测。

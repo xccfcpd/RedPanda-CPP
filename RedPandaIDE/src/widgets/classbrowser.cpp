@@ -16,7 +16,6 @@
  */
 #include "classbrowser.h"
 #include "../utils.h"
-#include <QDebug>
 #include <QColor>
 #include <QPalette>
 #include "../mainwindow.h"
@@ -30,8 +29,20 @@ static bool isAnonymousType(const PStatement &statement)
     return statement
             && statement->command.startsWith("__RED_PANDA_IDE__")
             && (statement->kind == StatementKind::Class
-                || statement->kind == StatementKind::EnumType
-                || statement->kind == StatementKind::EnumClassType);
+                || isEnumDeclarationKind(statement->kind));
+}
+
+static StatementOccurrence statementOccurrenceInFile(const PStatement &statement,
+                                                     const QString &fileName)
+{
+    for (const StatementOccurrence &occurrence : statement->declarations) {
+        if (occurrence.fileName == fileName)
+            return occurrence;
+    }
+    StatementOccurrence definition = statementDefinitionForNavigation(statement);
+    if (definition.fileName == fileName)
+        return definition;
+    return {};
 }
 
 ClassBrowserModel::ClassBrowserModel(QObject *parent):QAbstractItemModel(parent),
@@ -128,14 +139,15 @@ QVariant ClassBrowserModel::data(const QModelIndex &index, int role) const
             if (!(statementType(node->statement).isEmpty())) {
                 if ( (node->statement->kind == StatementKind::Variable)
                      || (node->statement->kind == StatementKind::Typedef) ) {
-                    if (std::dynamic_pointer_cast<Statement>(node->statement)->args.isEmpty())
+                    const QString &args = static_cast<const Statement *>(node->statement.get())->args;
+                    if (args.isEmpty())
                         return node->statement->command + " : " + statementType(node->statement);
-                    else if (std::dynamic_pointer_cast<Statement>(node->statement)->args.startsWith("("))
+                    else if (args.startsWith("("))
                         return QString("%1 : %2 (*)%3").arg(node->statement->command,
                                                             statementType(node->statement),
-                                                            std::dynamic_pointer_cast<Statement>(node->statement)->args);
+                                                            args);
                     else
-                        return node->statement->command + " : " + statementType(node->statement) + std::dynamic_pointer_cast<Statement>(node->statement)->args;
+                        return node->statement->command + " : " + statementType(node->statement) + args;
                 } else if (node->statement->kind == StatementKind::Function) {
                     return node->statement->command + statementDisplayArgs(node->statement) + " : " + statementType(node->statement);
                 } else if (node->statement->kind == StatementKind::OverloadedOperator) {
@@ -152,8 +164,9 @@ QVariant ClassBrowserModel::data(const QModelIndex &index, int role) const
                 }
             }
             if (node->statement->kind == StatementKind::Enum) {
-                if (!std::dynamic_pointer_cast<Statement>(node->statement)->value.isEmpty())
-                    return node->statement->command + std::dynamic_pointer_cast<Statement>(node->statement)->args + QString("(%1)").arg(std::dynamic_pointer_cast<Statement>(node->statement)->value);
+                const auto *enumVal = static_cast<const Statement *>(node->statement.get());
+                if (!enumVal->value.isEmpty())
+                    return node->statement->command + enumVal->args + QString("(%1)").arg(enumVal->value);
                 else
                     return node->statement->command;
             }
@@ -265,7 +278,7 @@ QString ClassBrowserModel::generateStatementKey(const PStatement& statement) con
     QString normalizedArgs;
     if (statement->kind != StatementKind::Namespace
             && statement->kind != StatementKind::InlineAlias)
-        normalizedArgs = std::dynamic_pointer_cast<Statement>(statement)->normalizedArgs;
+        normalizedArgs = static_cast<const Statement *>(statement.get())->normalizedArgs;
 
     return QString("%1+%2+%3")
                 .arg(statement->fullName, normalizedArgs)
@@ -335,26 +348,35 @@ void ClassBrowserModel::sortNode(ClassBrowserNode *node)
               [this, sortAlpha, sortType](ClassBrowserNode* node1,ClassBrowserNode* node2) {
         if (sortType && node1->statement->kind != node2->statement->kind)
             return node1->statement->kind < node2->statement->kind;
-        if (sortType) {
+        if (sortAlpha) {
             bool firstAnonymous = isAnonymousType(node1->statement);
             bool secondAnonymous = isAnonymousType(node2->statement);
             if (firstAnonymous != secondAnonymous)
                 return firstAnonymous;
-            if (firstAnonymous) {
-                StatementOccurrence first = statementDefinitionForNavigation(node1->statement);
-                StatementOccurrence second = statementDefinitionForNavigation(node2->statement);
-                return first.range.start.line < second.range.start.line;
+            if (!firstAnonymous) {
+                int nameOrder = QString::compare(node1->statement->command,
+                                                 node2->statement->command,
+                                                 Qt::CaseInsensitive);
+                if (nameOrder != 0)
+                    return nameOrder < 0;
             }
         }
-        if (sortAlpha)
-            return node1->statement->command.toLower() < node2->statement->command.toLower();
-        if (sortType)
-            return false;
-        StatementOccurrence first = statementDeclarationForNavigation(
-                    node1->statement, mCurrentFile);
-        StatementOccurrence second = statementDeclarationForNavigation(
-                    node2->statement, mCurrentFile);
-        return first.range.start.line < second.range.start.line;
+        StatementOccurrence first = statementOccurrenceInFile(node1->statement, mCurrentFile);
+        StatementOccurrence second = statementOccurrenceInFile(node2->statement, mCurrentFile);
+        bool firstHasPosition = first.range.start.isValid();
+        bool secondHasPosition = second.range.start.isValid();
+        if (firstHasPosition != secondHasPosition)
+            return !firstHasPosition;
+        if (firstHasPosition && !(first.range.start == second.range.start))
+            return first.range.start < second.range.start;
+        if (!firstHasPosition) {
+            int nameOrder = QString::compare(node1->statement->command,
+                                             node2->statement->command,
+                                             Qt::CaseInsensitive);
+            if (nameOrder != 0)
+                return nameOrder < 0;
+        }
+        return generateStatementKey(node1->statement) < generateStatementKey(node2->statement);
     });
     foreach(ClassBrowserNode* child,node->children) {
         sortNode(child);
@@ -480,8 +502,8 @@ QModelIndex ClassBrowserModel::modelIndexForStatement(const PStatement &statemen
     if (!parser)
         return QModelIndex();
     StatementOccurrence definition = statementDefinitionForNavigation(statement);
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
-    if (!definition.range.start.isValid() || !normal)
+    auto *normal = static_cast<const Statement *>(statement.get());
+    if (!definition.range.start.isValid())
         return QModelIndex();
     PStatement enumType = parser->findStatement(normal->typeInfo.qualifiedName);
     if (!enumType)

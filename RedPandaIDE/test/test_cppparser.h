@@ -41,6 +41,8 @@ private slots:
     void test_resolve_members_of_class_access_scope();
     void test_deleted_function_statements();
     void test_preprocessor_statements();
+    void test_macro_generated_declaration_location();
+    void test_macro_location_in_system_header_ancestor();
     void test_scoped_preprocessor_statements();
     void test_preprocessor_condition_with_unknown_special_macros();
     void test_label_statements();
@@ -86,6 +88,12 @@ private slots:
     void test_parallel_lambda_arguments();
     void test_qualified_name_lookup_preserves_template_scope();
     void test_qualified_name_splitter();
+    void test_unterminated_condition_does_not_run_past_header_boundary();
+    void test_function_pointer_call_display();
+    void test_cpp17_switch_init_and_structured_binding_scope();
+    void test_cpp17_structured_binding_types();
+    void test_cpp17_ctad();
+    void test_cpp17_if_constexpr();
 };
 
 

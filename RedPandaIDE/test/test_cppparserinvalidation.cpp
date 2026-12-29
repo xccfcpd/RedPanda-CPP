@@ -1,5 +1,9 @@
 #include <QTest>
 #include <QTemporaryDir>
+#include <QSemaphore>
+#include <QThread>
+#include <atomic>
+#include <thread>
 #include "test_cppparserinvalidation.h"
 
 void TestCppParserInvalidation::test_shared_boundary_statement_invalidation()
@@ -70,6 +74,30 @@ void TestCppParserInvalidation::test_shared_boundary_statement_invalidation_only
     QVERIFY(mParser->findStatement("shared_value") != nullptr);
 }
 
+void TestCppParserInvalidation::test_include_return_preserves_boundary_ancestor()
+{
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    QString includeDir = tmp.filePath("include");
+    QVERIFY(QDir().mkpath(includeDir));
+    QString main = tmp.filePath("main.cpp");
+    QString a = includeDir + "/a.h";
+    QString b = includeDir + "/b.h";
+    QVERIFY(writeLines(main, {"#include <a.h>"}));
+    QVERIFY(writeLines(a, {"int before_include;", "#include <b.h>", "int after_include;"}));
+    QVERIFY(writeLines(b, {"int nested_value;"}));
+    mParser->addIncludePath(includeDir);
+
+    CppParser::parseFileBlocking(mParser, main, "");
+    PStatement before = mParser->findStatement("before_include");
+    PStatement nested = mParser->findStatement("nested_value");
+    PStatement after = mParser->findStatement("after_include");
+    QVERIFY(before && nested && after);
+    QCOMPARE(before->definition.boundaryAncestor, a);
+    QCOMPARE(nested->definition.boundaryAncestor, a);
+    QCOMPARE(after->definition.boundaryAncestor, a);
+}
+
 void TestCppParserInvalidation::test_invalidation_preserves_earlier_boundary_record()
 {
     QString dir = QFileInfo("resources/preprocessor/boundary_replay").absoluteFilePath();
@@ -107,7 +135,7 @@ void TestCppParserInvalidation::test_removed_boundary_include_invalidates_prefix
     mParser->addProjectFile(main);
     mParser->addProjectFile(other);
     CppParser::parseFileBlocking(mParser, main, "");
-    QVERIFY(mParser->findStatementOf(main, "cached_b", 0));
+    QVERIFY(mParser->findStatementOf(main, "cached_b", 0, 0));
 
     QVERIFY(writeLines(a, {"int a_v2;"}));
     QVERIFY(writeLines(main, {"#include \"a.h\""}));
@@ -118,12 +146,12 @@ void TestCppParserInvalidation::test_removed_boundary_include_invalidates_prefix
     QVERIFY(!mParser->findStatement("cached_b"));
 
     CppParser::parseFileBlocking(mParser, main, "");
-    QVERIFY(mParser->findStatementOf(main, "a_v2", 0));
-    QVERIFY(!mParser->findStatementOf(main, "cached_b", 0));
+    QVERIFY(mParser->findStatementOf(main, "a_v2", 0, 0));
+    QVERIFY(!mParser->findStatementOf(main, "cached_b", 0, 0));
     QCOMPARE(mParser->preprocessorEventCountsForTest(b).invalidate, 1);
 
     CppParser::parseFileBlocking(mParser, other, "");
-    QVERIFY(mParser->findStatementOf(other, "cached_b", 0));
+    QVERIFY(mParser->findStatementOf(other, "cached_b", 0, 0));
     QCOMPARE(mParser->preprocessorEventCountsForTest(a).scan, 2);
     QVERIFY(mParser->preprocessorEventCountsForTest(a).replay > 0);
     QCOMPARE(mParser->preprocessorEventCountsForTest(b).scan, 2);
@@ -424,11 +452,11 @@ void TestCppParserInvalidation::test_file_info_for_boundary_children()
     QVERIFY(innerInfo->statements().contains("Inner"));
     QVERIFY(innerInfo->statements().contains("Inner::innerFunction"));
     QVERIFY(!innerInfo->statements().contains("Root"));
-    QVERIFY(rootInfo->findScopeAtLine(0));
-    QVERIFY(innerInfo->findScopeAtLine(0));
+    QVERIFY(rootInfo->findScopeAt(SourcePosition{0, 17}));
+    QVERIFY(innerInfo->findScopeAt(SourcePosition{0, 17}));
     QVERIFY(rootInfo->usings().contains("Root"));
-    QVERIFY(rootInfo->isLineVisible(3));
-    QVERIFY(!rootInfo->isLineVisible(5));
+    QVERIFY(rootInfo->isLineInActiveBranch(3));
+    QVERIFY(!rootInfo->isLineInActiveBranch(5));
     QVERIFY(mParser->findReplayRecord(root));
     QVERIFY(!mParser->findReplayRecord(inner));
 
@@ -436,10 +464,10 @@ void TestCppParserInvalidation::test_file_info_for_boundary_children()
     rootInfo = mParser->findFileInfo(root);
     innerInfo = mParser->findFileInfo(inner);
     QVERIFY(rootInfo && innerInfo);
-    QVERIFY(rootInfo->findScopeAtLine(0));
-    QVERIFY(innerInfo->findScopeAtLine(0));
-    QVERIFY(rootInfo->isLineVisible(3));
-    QVERIFY(!rootInfo->isLineVisible(5));
+    QVERIFY(rootInfo->findScopeAt(SourcePosition{0, 17}));
+    QVERIFY(innerInfo->findScopeAt(SourcePosition{0, 17}));
+    QVERIFY(rootInfo->isLineInActiveBranch(3));
+    QVERIFY(!rootInfo->isLineInActiveBranch(5));
     QVERIFY(rootInfo->statements().contains("Root::rootFunction"));
     QVERIFY(innerInfo->statements().contains("Inner::innerFunction"));
 
@@ -652,13 +680,13 @@ void TestCppParserInvalidation::test_root_switch_with_macro_change_removes_stale
     QVERIFY(mParser->findStatement("mode_enabled"));
 
     CppParser::parseFileBlocking(mParser, b, "");
-    QVERIFY(mParser->findStatementOf(b, "mode_disabled", 0));
-    QVERIFY(!mParser->findStatementOf(b, "mode_enabled", 0));
+    QVERIFY(mParser->findStatementOf(b, "mode_disabled", 0, 0));
+    QVERIFY(!mParser->findStatementOf(b, "mode_enabled", 0, 0));
     QVERIFY(!mParser->findStatement("mode_enabled"));
 
     CppParser::parseFileBlocking(mParser, a, "");
-    QVERIFY(mParser->findStatementOf(a, "mode_enabled", 0));
-    QVERIFY(!mParser->findStatementOf(a, "mode_disabled", 0));
+    QVERIFY(mParser->findStatementOf(a, "mode_enabled", 0, 0));
+    QVERIFY(!mParser->findStatementOf(a, "mode_disabled", 0, 0));
     QVERIFY(!mParser->findStatement("mode_disabled"));
 }
 
@@ -683,13 +711,13 @@ void TestCppParserInvalidation::test_root_switch_with_include_order_change_remov
     QVERIFY(mParser->findStatement("second_after_first"));
 
     CppParser::parseFileBlocking(mParser, ba, "");
-    QVERIFY(mParser->findStatementOf(ba, "second_alone", 0));
-    QVERIFY(!mParser->findStatementOf(ba, "second_after_first", 0));
+    QVERIFY(mParser->findStatementOf(ba, "second_alone", 0, 0));
+    QVERIFY(!mParser->findStatementOf(ba, "second_after_first", 0, 0));
     QVERIFY(!mParser->findStatement("second_after_first"));
 
     CppParser::parseFileBlocking(mParser, ab, "");
-    QVERIFY(mParser->findStatementOf(ab, "second_after_first", 0));
-    QVERIFY(!mParser->findStatementOf(ab, "second_alone", 0));
+    QVERIFY(mParser->findStatementOf(ab, "second_after_first", 0, 0));
+    QVERIFY(!mParser->findStatementOf(ab, "second_alone", 0, 0));
     QVERIFY(!mParser->findStatement("second_alone"));
 }
 
@@ -909,8 +937,8 @@ void TestCppParserInvalidation::test_parse_switches_unchanged_translation_units(
 
     QCOMPARE(mParser->preprocessorEventCountsForTest(a).scan, 2);
     QCOMPARE(mParser->preprocessorEventCountsForTest(b).scan, 1);
-    QVERIFY(mParser->findStatementOf(a, "a_value", 0));
-    QVERIFY(!mParser->findStatementOf(a, "b_value", 0));
+    QVERIFY(mParser->findStatementOf(a, "a_value", 0, 0));
+    QVERIFY(!mParser->findStatementOf(a, "b_value", 0, 0));
 }
 
 void TestCppParserInvalidation::test_parse_restores_project_header_macro_context()
@@ -933,11 +961,11 @@ void TestCppParserInvalidation::test_parse_restores_project_header_macro_context
 
     mParser->invalidateFileAndDependents(a);
     CppParser::parseFileBlocking(mParser, b, "");
-    QVERIFY(mParser->findStatementOf(b, "mode_disabled", 0));
+    QVERIFY(mParser->findStatementOf(b, "mode_disabled", 0, 0));
     QVERIFY(!mParser->findStatement("mode_enabled"));
 
     CppParser::parseFileBlocking(mParser, a, "");
-    QVERIFY(mParser->findStatementOf(a, "mode_enabled", 1));
+    QVERIFY(mParser->findStatementOf(a, "mode_enabled", 1, 0));
     QVERIFY(!mParser->findStatement("mode_disabled"));
 }
 
@@ -962,10 +990,10 @@ void TestCppParserInvalidation::test_project_header_switch_does_not_duplicate_st
 
     auto enumeratorCount = [this] {
         int count = 0;
-        for (const PStatement &statement : mParser->statementList().statements()) {
+        mParser->statementList().forEachStatement([&](const PStatement &statement) {
             if (statement->fullName == "Kind::first")
                 ++count;
-        }
+        });
         return count;
     };
 
@@ -1012,4 +1040,263 @@ void TestCppParserInvalidation::test_close_root_invalidates_its_old_include_clos
     QVERIFY(mParser->findStatement("shared_value"));
     QVERIFY(mParser->findStatement("inner_value"));
     QVERIFY(mParser->findStatement("b_value"));
+}
+
+namespace {
+
+struct ParseThreadJoinGuard {
+    std::shared_ptr<QSemaphore> release;
+    std::thread &worker;
+    CppParser *parser;
+    ~ParseThreadJoinGuard() {
+        release->release(4);
+        if (worker.joinable())
+            worker.join();
+        for (int i = 0; i < 500 && parser->parsing(); ++i)
+            QThread::msleep(10);
+    }
+};
+
+} // namespace
+
+void TestCppParserInvalidation::test_member_parse_file_blocking_waits_for_busy_parser()
+{
+    auto entered = std::make_shared<QSemaphore>();
+    auto release = std::make_shared<QSemaphore>();
+    auto blockFirstRead = std::make_shared<std::atomic_bool>(true);
+    mParser->setOnGetFileStream([=](const QString &filename, QStringList &buffer, int &) {
+        if (blockFirstRead->exchange(false)) {
+            entered->release();
+            release->acquire();
+        }
+        if (filename == "target.cpp")
+            buffer = QStringList{"int blocking_done_value;"};
+        else
+            buffer = QStringList{"int slow_value;"};
+        return true;
+    }, [](const QString &) { return 1; });
+
+    CppParser::parseFileNonBlocking(mParser, "slow.cpp", "");
+    QVERIFY(entered->tryAcquire(1, 5000));
+    QVERIFY(mParser->parsing());
+
+    std::thread worker;
+    auto doneFlag = std::make_shared<std::atomic_bool>(false);
+    auto okFlag = std::make_shared<std::atomic_bool>(false);
+    ParseThreadJoinGuard guard{release, worker, mParser.get()};
+
+    PCppParser parser = mParser;
+    worker = std::thread([parser, doneFlag, okFlag] {
+        okFlag->store(parser->parseFileBlocking("target.cpp", "", true));
+        doneFlag->store(true);
+    });
+
+    QThread::msleep(50);
+    QVERIFY(!doneFlag->load());
+
+    release->release();
+    QTRY_VERIFY_WITH_TIMEOUT(doneFlag->load(), 10000);
+    worker.join();
+    QVERIFY(okFlag->load());
+    QTRY_VERIFY_WITH_TIMEOUT(!mParser->parsing(), 5000);
+    QVERIFY(mParser->findStatement("blocking_done_value"));
+}
+
+void TestCppParserInvalidation::test_member_parse_file_blocking_with_queued_nonblocking()
+{
+    auto entered = std::make_shared<QSemaphore>();
+    auto release = std::make_shared<QSemaphore>();
+    auto blockFirstRead = std::make_shared<std::atomic_bool>(true);
+    mParser->setOnGetFileStream([=](const QString &filename, QStringList &buffer, int &) {
+        if (blockFirstRead->exchange(false)) {
+            entered->release();
+            release->acquire();
+        }
+        if (filename == "queued_nonblock.cpp")
+            buffer = QStringList{"int queued_nonblock_value;"};
+        else if (filename == "blocking_target.cpp")
+            buffer = QStringList{"int blocking_target_value;"};
+        else
+            buffer = QStringList{"int slow_root_value;"};
+        return true;
+    }, [](const QString &) { return 1; });
+
+    CppParser::parseFileNonBlocking(mParser, "slow.cpp", "");
+    QVERIFY(entered->tryAcquire(1, 5000));
+    QVERIFY(mParser->parsing());
+
+    CppParser::parseFileNonBlocking(mParser, "queued_nonblock.cpp", "");
+    QTRY_VERIFY_WITH_TIMEOUT(mParser->hasPendingParseFileCommandForTest(), 5000);
+
+    std::thread worker;
+    auto doneFlag = std::make_shared<std::atomic_bool>(false);
+    auto okFlag = std::make_shared<std::atomic_bool>(false);
+    ParseThreadJoinGuard guard{release, worker, mParser.get()};
+
+    PCppParser parser = mParser;
+    worker = std::thread([parser, doneFlag, okFlag] {
+        okFlag->store(parser->parseFileBlocking("blocking_target.cpp", "", true));
+        doneFlag->store(true);
+    });
+
+    QThread::msleep(50);
+    QVERIFY(!doneFlag->load());
+
+    release->release();
+    QTRY_VERIFY_WITH_TIMEOUT(doneFlag->load(), 10000);
+    worker.join();
+    QVERIFY(okFlag->load());
+    QTRY_VERIFY_WITH_TIMEOUT(!mParser->parsing(), 5000);
+    QVERIFY(mParser->findStatement("blocking_target_value"));
+}
+
+void TestCppParserInvalidation::test_static_parse_file_blocking_does_not_drop_to_pending()
+{
+    auto helperInRead = std::make_shared<QSemaphore>();
+    auto releaseHelper = std::make_shared<QSemaphore>();
+    auto targetReads = std::make_shared<std::atomic_int>(0);
+    auto allowHook = std::make_shared<std::atomic_bool>(true);
+    auto hookFired = std::make_shared<std::atomic_bool>(false);
+    const QThread *mainThread = QThread::currentThread();
+
+    mParser->setOnGetFileStream([=](const QString &filename, QStringList &buffer, int &) {
+        if (filename == "helper.cpp") {
+            helperInRead->release();
+            releaseHelper->acquire();
+            buffer = QStringList{"int helper_value;"};
+        } else if (filename == "target.cpp") {
+            targetReads->fetch_add(1);
+            buffer = QStringList{"int blocking_target_value;"};
+        } else {
+            buffer = QStringList{"int other_value;"};
+        }
+        return true;
+    }, [](const QString &) { return 1; });
+
+    mParser->setAfterParsingReadHookForTest([=]() {
+        if (!allowHook->load() || QThread::currentThread() != mainThread)
+            return;
+        if (hookFired->exchange(true))
+            return;
+        // Caller just observed mParsing == false; a competing parse now claims mParsing
+        // and holds it before parseFileBlocking's next step.
+        CppParser::parseFileNonBlocking(mParser, "helper.cpp", "");
+        helperInRead->tryAcquire(1, 5000);
+    });
+    struct HookCleanup {
+        CppParser *parser;
+        std::shared_ptr<QSemaphore> release;
+        std::shared_ptr<std::atomic_bool> allowHook;
+        ~HookCleanup() {
+            allowHook->store(false);
+            release->release(4);
+            for (int i = 0; i < 500 && parser->parsing(); ++i)
+                QThread::msleep(10);
+            parser->setAfterParsingReadHookForTest({});
+        }
+    } cleanup{mParser.get(), releaseHelper, allowHook};
+
+    CppParser::parseFileBlocking(mParser, "target.cpp", "", false);
+    allowHook->store(false);
+
+    // While the competing helper still holds mParsing (and is parked in its stream
+    // read), a truly synchronous call must already have read target.cpp itself.
+    QCOMPARE(targetReads->load(), 1);
+    QVERIFY(mParser->findStatement("blocking_target_value"));
+
+    releaseHelper->release();
+    QTRY_VERIFY_WITH_TIMEOUT(!mParser->parsing(), 5000);
+}
+
+void TestCppParserInvalidation::test_parse_file_blocking_priority_over_new_nonblocking()
+{
+    auto holderInRead = std::make_shared<QSemaphore>();
+    auto releaseHolder = std::make_shared<QSemaphore>();
+    auto blockerParked = std::make_shared<QSemaphore>();
+    auto resumeBlocker = std::make_shared<QSemaphore>();
+    auto challengerReads = std::make_shared<std::atomic_int>(0);
+    auto targetReads = std::make_shared<std::atomic_int>(0);
+    std::atomic<bool> blockerParkedOnce{false};
+
+    mParser->setOnGetFileStream([=](const QString &filename, QStringList &buffer, int &) {
+        if (filename == "holder.cpp") {
+            holderInRead->release();
+            releaseHolder->acquire();
+            buffer = QStringList{"int holder_value;"};
+        } else if (filename == "challenger.cpp") {
+            challengerReads->fetch_add(1);
+            buffer = QStringList{"int challenger_value;"};
+        } else if (filename == "priority_target.cpp") {
+            targetReads->fetch_add(1);
+            buffer = QStringList{"int priority_target_value;"};
+        } else {
+            buffer = QStringList{"int other_value;"};
+        }
+        return true;
+    }, [](const QString &) { return 1; });
+
+    struct StarveCleanup {
+        CppParser *parser;
+        std::shared_ptr<QSemaphore> releaseHolder;
+        std::shared_ptr<QSemaphore> resumeBlocker;
+        ~StarveCleanup() {
+            releaseHolder->release(4);
+            resumeBlocker->release(4);
+            for (int i = 0; i < 500 && parser->parsing(); ++i)
+                QThread::msleep(10);
+            parser->setBlockingWaitHookForTest({});
+        }
+    } cleanup{mParser.get(), releaseHolder, resumeBlocker};
+
+    std::thread blocker;
+    auto blockerDone = std::make_shared<std::atomic_bool>(false);
+    auto blockerOk = std::make_shared<std::atomic_bool>(false);
+    struct ThreadGuard {
+        std::shared_ptr<QSemaphore> releaseHolder;
+        std::shared_ptr<QSemaphore> resumeBlocker;
+        std::thread &t;
+        ~ThreadGuard() {
+            releaseHolder->release(4);
+            resumeBlocker->release(4);
+            if (t.joinable())
+                t.join();
+        }
+    } tguard{releaseHolder, resumeBlocker, blocker};
+
+    // Holder parse occupies mParsing until released.
+    CppParser::parseFileNonBlocking(mParser, "holder.cpp", "");
+    QVERIFY(holderInRead->tryAcquire(1, 5000));
+
+    PCppParser parser = mParser;
+    mParser->setBlockingWaitHookForTest([blockerParked, resumeBlocker, &blockerParkedOnce]() {
+        bool expected = false;
+        if (blockerParkedOnce.compare_exchange_strong(expected, true)) {
+            blockerParked->release();
+            resumeBlocker->acquire();
+        }
+    });
+
+    blocker = std::thread([parser, blockerDone, blockerOk] {
+        blockerOk->store(parser->parseFileBlocking("priority_target.cpp", "", false));
+        blockerDone->store(true);
+    });
+
+    QVERIFY(blockerParked->tryAcquire(1, 5000));
+    QCOMPARE(mParser->blockingWaiterCountForTest(), 1);
+
+    // Finish the current parse completely while blocker is parked outside locks.
+    releaseHolder->release();
+    QTRY_VERIFY_WITH_TIMEOUT(!mParser->parsing(), 5000);
+    QCOMPARE(mParser->blockingWaiterCountForTest(), 1);
+
+    // A new nonblocking parse arriving while a blocking request waits must not claim mParsing.
+    const bool challengerRan = mParser->parseFileDirectForTest("challenger.cpp", "");
+    QCOMPARE(challengerRan, false);
+    QCOMPARE(challengerReads->load(), 0);
+
+    resumeBlocker->release();
+    QTRY_VERIFY_WITH_TIMEOUT(blockerDone->load(), 10000);
+    blocker.join();
+    QVERIFY(blockerOk->load());
+    QVERIFY(targetReads->load() == 1);
 }

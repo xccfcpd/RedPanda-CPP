@@ -19,14 +19,17 @@
 
 #include "cppdeclarationparser.h"
 
+template <typename T> class QStringViewHashMap;
+
 class CppSyntaxParser
 {
 public:
     using AnonymousTypeNameGenerator = std::function<QString()>;
 
-    explicit CppSyntaxParser(CppTokenCursor &cursor,
-                             const CppEvaluationOptions &options = {},
-                             AnonymousTypeNameGenerator anonymousTypeNameGenerator = {});
+    explicit CppSyntaxParser(TokenCursor &cursor,
+                             const CppParsingOptions &options = {},
+                             AnonymousTypeNameGenerator anonymousTypeNameGenerator = {},
+                             QStringViewHashMap<QString> *stringPool = nullptr);
     bool parseDeclaration(DeclarationInfo &result);
     bool parseBlock(DeclarationInfo &result);
 
@@ -41,13 +44,15 @@ private:
     bool parseStatementBody(DeclarationInfo &result);
 
     QString readUntil(const QSet<QString> &delimiters);
+    void skipUntil(const QSet<QString> &delimiters);
     QStringList readBaseClasses();
     void skipBalanced();
     void skipDeclaration();
     void finishRanges(DeclarationInfo &result, const SourcePosition &start);
     void nameAnonymousType(DeclarationInfo &declaration);
+    bool parseTrailingDeclarators(DeclarationInfo &result);
 
-    CppTokenCursor &mCursor;
+    TokenCursor &mCursor;
     CppDeclarationParser mDeclarationParser;
     QString mRootFileName;
     AnonymousTypeNameGenerator mAnonymousTypeNameGenerator;

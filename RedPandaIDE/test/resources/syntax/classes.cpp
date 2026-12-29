@@ -66,3 +66,36 @@ struct MemberTemplates
         std::basic_string<CharT> s;
     };
 };
+
+struct ElaboratedNode
+{
+    int value;
+    struct ElaboratedNode *next;
+};
+
+struct ElaboratedNode elaboratedValue;
+
+typedef struct TypedefNode
+{
+    int value;
+    struct TypedefNode *next;
+} TypedefNode, *PTypedefNode;
+
+struct ForwardTypedef;
+typedef struct ForwardTypedef ForwardTypedef;
+
+typedef union TypedefUnion
+{
+    int value;
+} TypedefUnion;
+
+typedef enum TypedefEnum
+{
+    TypedefEnumerator
+} TypedefEnum;
+
+using UsingElaboratedNode = struct UsingElaboratedNode;
+struct UsingElaboratedNode
+{
+    int value;
+};

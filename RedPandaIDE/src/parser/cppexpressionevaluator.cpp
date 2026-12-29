@@ -1,3 +1,4 @@
+#include <optional>
 /*
  * Copyright (C) 2026 Roy Qu (royqh1979@gmail.com)
  *
@@ -15,16 +16,18 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "cppexpressionevaluator.h"
+#include "preprocessedtoken.h"
 
 #include "cppdeclarationparser.h"
+#include <qsynedit/cppidentifier.h>
 
 namespace {
 PStatement findInMap(const StatementMap &statements, const QString &name)
 {
-    const auto values = statements.values(name);
-    for (const std::weak_ptr<AbstractStatement> &statement : values) {
-        if (PStatement result = statement.lock())
-            return result;
+    const auto range = statements.equal_range(name);
+    for (auto it = range.first; it != range.second; ++it) {
+        if (it.value())
+            return it.value();
     }
     return nullptr;
 }
@@ -45,12 +48,12 @@ bool isFunction(const PStatement &statement)
 
 PStatement findFunctionInMap(const StatementMap &statements, const QString &name)
 {
-    const auto values = statements.values(name);
-    for (const std::weak_ptr<AbstractStatement> &weak : values) {
-        PStatement statement = weak.lock();
+    const auto range = statements.equal_range(name);
+    for (auto it = range.first; it != range.second; ++it) {
+        const PStatement &statement = it.value();
         PStatement target = statement;
         if (statement && statement->kind == StatementKind::InlineAlias)
-            target = std::dynamic_pointer_cast<InlineAliasStatement>(statement)->target.lock();
+            target = static_cast<InlineAliasStatement *>(statement.get())->target.lock();
         if (isFunction(target))
             return statement;
     }
@@ -67,8 +70,8 @@ TypeInfo primitiveType(const QString &name)
 void appendExpressionToken(QString &target, const QString &text)
 {
     if (!target.isEmpty() && !text.isEmpty()
-            && (target.back().isLetterOrNumber() || target.back() == '_')
-            && (text.front().isLetterOrNumber() || text.front() == '_'))
+            && isCppIdPartChar(target.back())
+            && isCppIdPartChar(text.front()))
         target += ' ';
     target += text;
 }
@@ -149,33 +152,52 @@ EvalResult CppExpressionEvaluator::evaluate(
         const CppTokenizer &tokenizer, const PStatement &context,
         CppTypeResolver::EvaluationContext *evaluation, ExpressionEvalTrace *trace) const
 {
-    CppTypeResolver::EvaluationContext localEvaluation;
-    if (!evaluation)
-        evaluation = &localEvaluation;
+    return evaluate(tokenizer, {0, tokenizer.tokenCount()}, context, evaluation, trace);
+}
+
+EvalResult CppExpressionEvaluator::evaluate(
+        const CppTokenizer &tokenizer, const TokenRange &range, const PStatement &context,
+        CppTypeResolver::EvaluationContext *evaluation, ExpressionEvalTrace *trace) const
+{
+    return evaluate(tokenizer.tokens(), range, context, evaluation, trace);
+}
+
+EvalResult CppExpressionEvaluator::evaluate(
+        const CppTokenizer::TokenList &tokens, const TokenRange &range, const PStatement &context,
+        CppTypeResolver::EvaluationContext *evaluation, ExpressionEvalTrace *trace) const
+{
+    if (!range.isValid() || range.end > tokens.count())
+        return {};
+    std::optional<CppTypeResolver::EvaluationContext> localEvaluation;
+    if (!evaluation) {
+        localEvaluation.emplace();
+        evaluation = &*localEvaluation;
+    }
     evaluation->identifierTrace = trace;
-    int index = 0;
-    EvalResult result = evaluateBinary(tokenizer.tokens(), index, context, 1, evaluation);
-    return index == tokenizer.tokenCount() && (result.isValid() || result.statement)
+    int index = range.start;
+    int end = range.end;
+    EvalResult result = evaluateBinary(tokens, index, end, context, 1, evaluation);
+    return index == end && (result.isValid() || result.statement)
             ? result : EvalResult();
 }
 
 EvalResult CppExpressionEvaluator::evaluateBinary(
-        const TokenList &tokens, int &index, const PStatement &context,
+        const TokenList &tokens, int &index, int end, const PStatement &context,
         int minimumPrecedence, CppTypeResolver::EvaluationContext *evaluation) const
 {
-    EvalResult left = evaluateUnary(tokens, index, context, evaluation);
-    while (index < tokens.count() && left.isValid()) {
+    EvalResult left = evaluateUnary(tokens, index, end, context, evaluation);
+    while (index < end && left.isValid()) {
         QString operatorName = tokens[index].text;
         int precedence = binaryPrecedence(operatorName);
         if (precedence < minimumPrecedence)
             break;
         ++index;
         if (operatorName == "?") {
-            EvalResult whenTrue = evaluateBinary(tokens, index, context, 1, evaluation);
-            if (!whenTrue.isValid() || index >= tokens.count() || tokens[index].text != ":")
+            EvalResult whenTrue = evaluateBinary(tokens, index, end, context, 1, evaluation);
+            if (!whenTrue.isValid() || index >= end || tokens[index].text != ":")
                 return {};
             ++index;
-            EvalResult whenFalse = evaluateBinary(tokens, index, context, precedence, evaluation);
+            EvalResult whenFalse = evaluateBinary(tokens, index, end, context, precedence, evaluation);
             if (!whenFalse.isValid())
                 return {};
             left = applyBinary(left, whenFalse, operatorName, context, evaluation);
@@ -185,7 +207,7 @@ EvalResult CppExpressionEvaluator::evaluateBinary(
             }
             continue;
         }
-        EvalResult right = evaluateBinary(tokens, index, context,
+        EvalResult right = evaluateBinary(tokens, index, end, context,
                                           precedence + (isRightAssociative(operatorName) ? 0 : 1),
                                           evaluation);
         if (!right.isValid())
@@ -196,15 +218,15 @@ EvalResult CppExpressionEvaluator::evaluateBinary(
 }
 
 EvalResult CppExpressionEvaluator::evaluateUnary(
-        const TokenList &tokens, int &index, const PStatement &context,
+        const TokenList &tokens, int &index, int end, const PStatement &context,
         CppTypeResolver::EvaluationContext *evaluation) const
 {
-    if (index >= tokens.count())
+    if (index >= end)
         return {};
     QString unaryOperator = tokens[index].text;
     if (unaryOperator == "const" || unaryOperator == "volatile") {
         ++index;
-        EvalResult result = evaluateUnary(tokens, index, context, evaluation);
+        EvalResult result = evaluateUnary(tokens, index, end, context, evaluation);
         if (result.kind == EvalStatementKind::Type) {
             result.type.qualifiers.setFlag(unaryOperator == "const"
                                            ? TypeQualifier::Const : TypeQualifier::Volatile);
@@ -215,10 +237,10 @@ EvalResult CppExpressionEvaluator::evaluateUnary(
     if (unaryOperator == "noexcept") {
         int start = index;
         ++index;
-        if (index >= tokens.count() || tokens[index].text != "(")
+        if (index >= end || tokens[index].text != "(")
             return {};
-        int close = tokens[index].matchIndex;
-        if (close <= index || close >= tokens.count())
+        int close = tokens[index].matchingBracketIndex;
+        if (close <= index || close >= end)
             return {};
         QString expression;
         for (int i = start; i <= close; ++i)
@@ -236,10 +258,10 @@ EvalResult CppExpressionEvaluator::evaluateUnary(
     static const QSet<QString> sizeOperators{"sizeof", "alignof", "__alignof", "__alignof__"};
     if (sizeOperators.contains(unaryOperator)) {
         ++index;
-        if (index < tokens.count() && tokens[index].text == "(") {
-            int close = tokens[index].matchIndex;
+        if (index < end && tokens[index].text == "(") {
+            int close = tokens[index].matchingBracketIndex;
             int typeIndex = index + 1;
-            EvalResult type = evaluateBinary(tokens, typeIndex, context, 1, evaluation);
+            EvalResult type = evaluateBinary(tokens, typeIndex, end, context, 1, evaluation);
             if (close > index && type.isValid() && type.kind == EvalStatementKind::Type
                     && typeIndex == close) {
                 index = close + 1;
@@ -249,7 +271,7 @@ EvalResult CppExpressionEvaluator::evaluateUnary(
                 return result;
             }
         }
-        EvalResult result = evaluateUnary(tokens, index, context, evaluation);
+        EvalResult result = evaluateUnary(tokens, index, end, context, evaluation);
         if (!result.isValid())
             return result;
         result.type = primitiveType("std::size_t");
@@ -259,7 +281,7 @@ EvalResult CppExpressionEvaluator::evaluateUnary(
     }
     if (unaryOperator == "new" || unaryOperator == "delete") {
         ++index;
-        EvalResult result = evaluateUnary(tokens, index, context, evaluation);
+        EvalResult result = evaluateUnary(tokens, index, end, context, evaluation);
         if (!result.isValid())
             return result;
         if (unaryOperator == "new") {
@@ -277,37 +299,37 @@ EvalResult CppExpressionEvaluator::evaluateUnary(
             || unaryOperator == "reinterpret_cast" || unaryOperator == "dynamic_cast") {
         ++index;
         QVector<TemplateArgument> templateArguments;
-        if (!readTemplateArguments(tokens, index, templateArguments)
+        if (!readTemplateArguments(tokens, index, end, templateArguments)
                 || templateArguments.count() != 1
                 || templateArguments.first().kind != TemplateArgumentKind::Type
                 || !templateArguments.first().type) {
             return {};
         }
-        if (index >= tokens.count() || tokens[index].text != "(")
+        if (index >= end || tokens[index].text != "(")
             return {};
         ++index;
-        EvalResult result = evaluateBinary(tokens, index, context, 1, evaluation);
-        if (!result.isValid() || index >= tokens.count() || tokens[index].text != ")")
+        EvalResult result = evaluateBinary(tokens, index, end, context, 1, evaluation);
+        if (!result.isValid() || index >= end || tokens[index].text != ")")
             return {};
         ++index;
         result.type = mResolver.resolve(*templateArguments.first().type, {}, context, evaluation);
         result.instance = mResolver.resolveInstance(result.type, {}, context, evaluation);
         result.kind = EvalStatementKind::Variable;
-        return evaluatePostfixTail(result, tokens, index, context, evaluation);
+        return evaluatePostfixTail(result, tokens, index, end, context, evaluation);
     }
     if (unaryOperator == "(") {
-        int close = tokens[index].matchIndex;
-        if (close > index && close < tokens.count()) {
+        int close = tokens[index].matchingBracketIndex;
+        if (close > index && close < end) {
             int typeIndex = index + 1;
-            EvalResult type = evaluateBinary(tokens, typeIndex, context, 1, evaluation);
+            EvalResult type = evaluateBinary(tokens, typeIndex, end, context, 1, evaluation);
             if (type.isValid() && type.kind == EvalStatementKind::Type && typeIndex == close) {
                 index = close + 1;
-                EvalResult result = evaluateUnary(tokens, index, context, evaluation);
+                EvalResult result = evaluateUnary(tokens, index, end, context, evaluation);
                 if (result.isValid()) {
                     result.type = type.type;
                     result.instance = mResolver.resolveInstance(result.type, {}, {}, evaluation);
                     result.kind = EvalStatementKind::Variable;
-                    return evaluatePostfixTail(result, tokens, index, context, evaluation);
+                    return evaluatePostfixTail(result, tokens, index, end, context, evaluation);
                 }
             }
         }
@@ -315,7 +337,7 @@ EvalResult CppExpressionEvaluator::evaluateUnary(
     static const QSet<QString> unaryOperators{"*", "&", "++", "--", "+", "-", "!", "~"};
     if (unaryOperators.contains(unaryOperator)) {
         ++index;
-        EvalResult result = evaluateUnary(tokens, index, context, evaluation);
+        EvalResult result = evaluateUnary(tokens, index, end, context, evaluation);
         if (!result.isValid())
             return result;
         if (unaryOperator == "*") {
@@ -343,29 +365,29 @@ EvalResult CppExpressionEvaluator::evaluateUnary(
         }
         return result;
     }
-    return evaluatePostfix(tokens, index, context, evaluation);
+    return evaluatePostfix(tokens, index, end, context, evaluation);
 }
 
 EvalResult CppExpressionEvaluator::evaluatePostfix(
-        const TokenList &tokens, int &index, const PStatement &context,
+        const TokenList &tokens, int &index, int end, const PStatement &context,
         CppTypeResolver::EvaluationContext *evaluation) const
 {
-    return evaluatePostfixTail(evaluatePrimary(tokens, index, context, evaluation),
-                               tokens, index, context, evaluation);
+    return evaluatePostfixTail(evaluatePrimary(tokens, index, end, context, evaluation),
+                               tokens, index, end, context, evaluation);
 }
 
 EvalResult CppExpressionEvaluator::evaluatePostfixTail(
-        EvalResult result, const TokenList &tokens, int &index, const PStatement &context,
+        EvalResult result, const TokenList &tokens, int &index, int end, const PStatement &context,
         CppTypeResolver::EvaluationContext *evaluation) const
 {
-    while (index < tokens.count()
+    while (index < end
            && (result.isValid()
                || (result.statement && tokens[index].text == "<"))) {
         const QString operation = tokens[index].text;
         if (operation == "<") {
             int start = index;
             QVector<TemplateArgument> arguments;
-            if (readTemplateArguments(tokens, index, arguments)) {
+            if (readTemplateArguments(tokens, index, end, arguments)) {
                 if (result.kind == EvalStatementKind::Function) {
                     result.explicitTemplateArguments = arguments;
                     continue;
@@ -412,7 +434,7 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
             if (result.kind != EvalStatementKind::Type && result.kind != EvalStatementKind::Namespace)
                 return {};
             ++index;
-            if (index >= tokens.count())
+            if (index >= end)
                 return {};
             PStatement scope = result.type.declaration.lock();
             if (!scope)
@@ -420,7 +442,7 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
             int memberIndex = index;
             QString memberName = tokens[index++].text;
             PStatement member;
-            if (index < tokens.count() && tokens[index].text == "(")
+            if (index < end && tokens[index].text == "(")
                 member = findDirectFunction(scope, memberName);
             if (!member)
                 member = findDirectStatement(scope, memberName);
@@ -434,7 +456,7 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
             bool arrow = operation == "->";
             ++index;
             ClassInstance receiver = memberReceiver(result, arrow, evaluation);
-            if (index >= tokens.count()) {
+            if (index >= end) {
                 if (receiver.type.qualifiedName.isEmpty())
                     return {};
                 result.type = receiver.type;
@@ -446,26 +468,40 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
             int memberIndex = index;
             QString memberName = tokens[index++].text;
             QVector<TemplateArgument> explicitArguments;
-            if (index < tokens.count() && tokens[index].text == "<") {
+            if (index < end && tokens[index].text == "<") {
                 int templateStart = index;
-                if (!readTemplateArguments(tokens, index, explicitArguments)
-                        || index >= tokens.count() || tokens[index].text != "(") {
+                if (!readTemplateArguments(tokens, index, end, explicitArguments)
+                        || index >= end || tokens[index].text != "(") {
                     index = templateStart;
                     explicitArguments.clear();
                 }
             }
-            bool call = index < tokens.count() && tokens[index].text == "(";
+            bool call = index < end && tokens[index].text == "(";
             QVector<TypeInfo> arguments;
-            bool argumentsValid = !call || evaluateArguments(tokens, index, context, arguments, evaluation);
+            bool argumentsValid = !call || evaluateArguments(tokens, index, end, context, arguments, evaluation);
             if (!argumentsValid)
                 return {};
             MemberEvalResult member;
             if (evaluation->expressionMode == ExpressionEvaluationMode::StatementIdentity
-                    && !call && index == tokens.count()) {
+                    && !call && index == end) {
                 member.statement = mResolver.memberStatement(receiver, memberName, evaluation);
             } else if (call) {
                 member = mResolver.invokeMember(receiver, memberName, arguments, explicitArguments,
                                                 evaluation);
+                if (explicitArguments.isEmpty() && member.type.qualifiedName.isEmpty()) {
+                    MemberEvalResult field = mResolver.memberAccess(receiver, memberName, evaluation);
+                    if (functionCallDerivationIndex(field.type) >= 0) {
+                        TypeInfo calledType = mOperations.invokeResult(
+                                    field.type, arguments, evaluation, &member.invocation);
+                        if (!calledType.qualifiedName.isEmpty()) {
+                            member.statement = field.statement;
+                            member.type = calledType;
+                            member.invocation.statement = field.statement;
+                            member.instance = mResolver.resolveInstance(
+                                        calledType, {}, {}, evaluation);
+                        }
+                    }
+                }
             } else {
                 member = mResolver.memberAccess(receiver, memberName, evaluation);
             }
@@ -481,7 +517,7 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
             continue;
         }
         if (operation == "[") {
-            index = skipBalanced(tokens, index);
+            index = skipBalanced(tokens, index, end);
             if (result.kind == EvalStatementKind::Type) {
                 result.type.derivations.append(TypeDerivation::array("[]"));
                 result.instance.type = result.type;
@@ -508,15 +544,16 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
         if (operation == "(") {
             if (result.kind == EvalStatementKind::Type) {
                 QVector<TypeInfo> arguments;
-                if (!evaluateArguments(tokens, index, context, arguments, evaluation))
+                if (!evaluateArguments(tokens, index, end, context, arguments, evaluation))
                     return {};
                 PStatement classStatement = result.type.declaration.lock();
                 PStatement constructor;
                 if (classStatement && classStatement->kind == StatementKind::Class) {
-                    for (const std::weak_ptr<AbstractStatement> &weak
-                         : std::dynamic_pointer_cast<Statement>(classStatement)->children.values(
-                             classStatement->command)) {
-                        PStatement candidate = weak.lock();
+                    const StatementMap &children =
+                            static_cast<ScopeStatement *>(classStatement.get())->children;
+                    const auto range = children.equal_range(classStatement->command);
+                    for (auto it = range.first; it != range.second; ++it) {
+                        const PStatement &candidate = it.value();
                         if (candidate && candidate->kind == StatementKind::Constructor) {
                             constructor = candidate;
                             break;
@@ -538,7 +575,7 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
                 }
             } else if (result.kind == EvalStatementKind::Function) {
                 QVector<TypeInfo> arguments;
-                if (!evaluateArguments(tokens, index, context, arguments, evaluation))
+                if (!evaluateArguments(tokens, index, end, context, arguments, evaluation))
                     return {};
                 ClassInstance called;
                 result.type = mResolver.invokeFunction(result.baseStatement, arguments,
@@ -547,11 +584,18 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
                 result.instance = called;
                 updateInvocationTrace(evaluation, result);
             } else {
+                const PStatement calleeStatement = result.statement
+                        ? result.statement : result.baseStatement;
+                const bool functionPointerCall = functionCallDerivationIndex(result.type) >= 0;
                 QVector<TypeInfo> arguments;
-                if (!evaluateArguments(tokens, index, context, arguments, evaluation))
+                if (!evaluateArguments(tokens, index, end, context, arguments, evaluation))
                     return {};
                 result.type = mOperations.invokeResult(result.type, arguments, evaluation,
                                                        &result.invocation);
+                if (functionPointerCall && !result.invocation.statement
+                        && !result.type.qualifiedName.isEmpty()) {
+                    result.invocation.statement = calleeStatement;
+                }
                 result.instance = mResolver.resolveInstance(result.type, {}, {}, evaluation);
             }
             result.kind = EvalStatementKind::Variable;
@@ -563,7 +607,7 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
         if (operation == "{") {
             if (result.kind != EvalStatementKind::Type)
                 return {};
-            index = skipBalanced(tokens, index);
+            index = skipBalanced(tokens, index, end);
             result.kind = EvalStatementKind::Variable;
             continue;
         }
@@ -578,25 +622,25 @@ EvalResult CppExpressionEvaluator::evaluatePostfixTail(
 }
 
 EvalResult CppExpressionEvaluator::evaluatePrimary(
-        const TokenList &tokens, int &index, const PStatement &context,
+        const TokenList &tokens, int &index, int end, const PStatement &context,
         CppTypeResolver::EvaluationContext *evaluation) const
 {
-    if (index >= tokens.count())
+    if (index >= end)
         return {};
     const CppTokenizer::Token &initial = tokens[index++];
     if (initial.text == "[") {
         --index;
-        return evaluateLambda(tokens, index, context, evaluation);
+        return evaluateLambda(tokens, index, end, context, evaluation);
     }
     if (initial.text == "(") {
-        EvalResult result = evaluateBinary(tokens, index, context, 1, evaluation);
-        if (index >= tokens.count() || tokens[index].text != ")")
+        EvalResult result = evaluateBinary(tokens, index, end, context, 1, evaluation);
+        if (index >= end || tokens[index].text != ")")
             return {};
         ++index;
         return result;
     }
     if (initial.text == "::") {
-        if (index >= tokens.count())
+        if (index >= end)
             return {};
         int memberIndex = index;
         EvalResult result = createResult(findDirectStatement({}, tokens[index++].text), evaluation);
@@ -604,9 +648,12 @@ EvalResult CppExpressionEvaluator::evaluatePrimary(
         return result;
     }
     if (initial.text == "this") {
-        if (!context)
+        PStatement enclosingClass = context;
+        while (enclosingClass && enclosingClass->kind != StatementKind::Class)
+            enclosingClass = enclosingClass->parentScope.lock();
+        if (!enclosingClass)
             return {};
-        EvalResult result = createResult(context, evaluation);
+        EvalResult result = createResult(enclosingClass, evaluation);
         result.type.derivations.prepend(TypeDerivation::pointer());
         result.instance.type = result.type;
         result.kind = EvalStatementKind::Variable;
@@ -652,7 +699,7 @@ EvalResult CppExpressionEvaluator::evaluatePrimary(
             result.kind = EvalStatementKind::Literal;
         } else {
             PStatement statement;
-            if (index < tokens.count() && tokens[index].text == "(")
+            if (index < end && tokens[index].text == "(")
                 statement = findVisibleFunction(initial.text, context);
             if (!statement)
                 statement = findVisibleStatement(initial.text, context);
@@ -671,15 +718,15 @@ EvalResult CppExpressionEvaluator::evaluatePrimary(
 }
 
 EvalResult CppExpressionEvaluator::evaluateLambda(
-        const TokenList &tokens, int &index, const PStatement &context,
+        const TokenList &tokens, int &index, int end, const PStatement &context,
         CppTypeResolver::EvaluationContext *evaluation) const
 {
     Q_UNUSED(evaluation);
-    if (index >= tokens.count() || tokens[index].text != "[")
+    if (index >= end || tokens[index].text != "[")
         return {};
     const CppTokenizer::Token &startToken = tokens[index];
-    int captureEnd = startToken.matchIndex;
-    if (captureEnd <= index || captureEnd >= tokens.count())
+    int captureEnd = startToken.matchingBracketIndex;
+    if (captureEnd <= index || captureEnd >= end)
         return {};
     index = captureEnd + 1;
 
@@ -687,26 +734,25 @@ EvalResult CppExpressionEvaluator::evaluateLambda(
     if (fileName.isEmpty() && context)
         fileName = statementDeclarationForNavigation(context, QString()).fileName;
     PStatement existing;
-    for (const std::weak_ptr<AbstractStatement> &weak : mModel.childrenStatements(context)) {
-        PStatement statement = weak.lock();
+    for (const PStatement &statement : mModel.childrenStatements(context)) {
         if (statement && statement->kind == StatementKind::Lambda
                 && statementHasDefinition(statement)
-                && statement->definition.fileName == fileName
+                && (fileName.isEmpty() || statement->definition.fileName == fileName)
                 && statement->definition.range.start == startToken.position) {
             existing = statement;
             break;
         }
     }
 
-    while (index < tokens.count() && tokens[index].text != "{") {
-        if (tokens[index].matchIndex > index)
-            index = tokens[index].matchIndex + 1;
+    while (index < end && tokens[index].text != "{") {
+        if (tokens[index].matchingBracketIndex > index)
+            index = tokens[index].matchingBracketIndex + 1;
         else
             ++index;
     }
-    if (index < tokens.count()) {
-        int bodyEnd = tokens[index].matchIndex;
-        index = bodyEnd > index && bodyEnd < tokens.count() ? bodyEnd + 1 : tokens.count();
+    if (index < end) {
+        int bodyEnd = tokens[index].matchingBracketIndex;
+        index = bodyEnd > index && bodyEnd < end ? bodyEnd + 1 : end;
     }
     if (!existing)
         return {};
@@ -723,7 +769,8 @@ TypeInfo CppExpressionEvaluator::parseTypeText(const QString &text) const
 {
     CppTokenizer tokenizer;
     tokenizer.tokenize({text});
-    CppTokenCursor cursor(tokenizer);
+    QVector<PreprocessedToken> tokenViews = toTokenList(tokenizer.tokens());
+    TokenCursor cursor(tokenViews);
     CppDeclarationParser parser(cursor);
     DeclSpecifierInfo specifiers;
     if (!parser.parseDeclSpecifierSeq(specifiers))
@@ -751,12 +798,12 @@ EvalResult CppExpressionEvaluator::createResult(
         result.kind = EvalStatementKind::Namespace;
         break;
     case StatementKind::NamespaceAlias:
-        result.type = std::dynamic_pointer_cast<Statement>(statement)->typeInfo;
+        result.type = static_cast<const Statement *>(statement.get())->typeInfo;
         result.type.declaration = mResolver.findStatement(result.type.qualifiedName);
         result.kind = EvalStatementKind::Namespace;
         break;
     case StatementKind::InlineAlias:
-        return createResult(std::dynamic_pointer_cast<InlineAliasStatement>(statement)->target.lock(),
+        return createResult(static_cast<InlineAliasStatement *>(statement.get())->target.lock(),
                             evaluation);
     case StatementKind::Class:
     case StatementKind::EnumType:
@@ -768,7 +815,7 @@ EvalResult CppExpressionEvaluator::createResult(
     case StatementKind::Typedef:
     case StatementKind::Alias:
         if (statement->kind == StatementKind::Alias) {
-            const Statement &alias = *std::dynamic_pointer_cast<Statement>(statement);
+            const Statement &alias = *static_cast<const Statement *>(statement.get());
             if (!alias.value.isEmpty()) {
                 PStatement target = mResolver.findStatement(alias.value, statement->parentScope.lock());
                 if (target && isFunction(target)) {
@@ -797,7 +844,7 @@ EvalResult CppExpressionEvaluator::createResult(
     case StatementKind::Function:
     case StatementKind::OverloadedOperator:
     case StatementKind::LiteralOperator:
-        result.type = std::dynamic_pointer_cast<Statement>(statement)->typeInfo;
+        result.type = static_cast<const Statement *>(statement.get())->typeInfo;
         result.kind = EvalStatementKind::Function;
         break;
     case StatementKind::Lambda:
@@ -810,7 +857,7 @@ EvalResult CppExpressionEvaluator::createResult(
     case StatementKind::LocalVariable:
     case StatementKind::Parameter:
     case StatementKind::Enum:
-        result.instance = mResolver.resolveInstance(std::dynamic_pointer_cast<Statement>(statement)->typeInfo, {},
+        result.instance = mResolver.resolveInstance(static_cast<const Statement *>(statement.get())->typeInfo, {},
                                                     statement->parentScope.lock(), evaluation);
         result.type = result.instance.type;
         result.kind = EvalStatementKind::Variable;
@@ -830,9 +877,9 @@ EvalResult CppExpressionEvaluator::createResult(
 }
 
 bool CppExpressionEvaluator::readTemplateArguments(
-        const TokenList &tokens, int &index, QVector<TemplateArgument> &arguments) const
+        const TokenList &tokens, int &index, int end, QVector<TemplateArgument> &arguments) const
 {
-    if (index >= tokens.count() || tokens[index].text != "<")
+    if (index >= end || tokens[index].text != "<")
         return false;
     int currentIndex = index + 1;
     int level = 1;
@@ -852,11 +899,11 @@ bool CppExpressionEvaluator::readTemplateArguments(
         expression.clear();
         return true;
     };
-    while (currentIndex < tokens.count()) {
+    while (currentIndex < end) {
         const QString &text = tokens[currentIndex].text;
-        if (tokens[currentIndex].matchIndex > currentIndex && text != "<") {
-            int close = tokens[currentIndex].matchIndex;
-            for (; currentIndex <= close && currentIndex < tokens.count(); ++currentIndex)
+        if (tokens[currentIndex].matchingBracketIndex > currentIndex && text != "<") {
+            int close = tokens[currentIndex].matchingBracketIndex;
+            for (; currentIndex <= close && currentIndex < end; ++currentIndex)
                 appendExpressionToken(expression, tokens[currentIndex].text);
             continue;
         }
@@ -872,6 +919,10 @@ bool CppExpressionEvaluator::readTemplateArguments(
             while (closingCount-- > 0) {
                 --level;
                 if (level == 0) {
+                    if (arguments.isEmpty() && expression.trimmed().isEmpty()) {
+                        index = currentIndex;
+                        return true;
+                    }
                     if (!finishArgument())
                         return false;
                     index = currentIndex;
@@ -897,12 +948,15 @@ bool CppExpressionEvaluator::evaluateArgumentList(
         const CppTokenizer &tokenizer, const PStatement &context, QVector<TypeInfo> &arguments,
         CppTypeResolver::EvaluationContext *evaluationContext) const
 {
-    CppTypeResolver::EvaluationContext localEvaluation;
+    std::optional<CppTypeResolver::EvaluationContext> localEvaluation;
+    if (!evaluationContext)
+        localEvaluation.emplace();
     CppTypeResolver::EvaluationContext &evaluation = evaluationContext
-            ? *evaluationContext : localEvaluation;
+            ? *evaluationContext : *localEvaluation;
     arguments.clear();
     int index = 0;
-    const bool result = evaluateArguments(tokenizer.tokens(), index, context, arguments, &evaluation)
+    const bool result = evaluateArguments(tokenizer.tokens(), index, tokenizer.tokenCount(),
+                                          context, arguments, &evaluation)
             && index == tokenizer.tokenCount();
     if (!result)
         arguments.clear();
@@ -910,31 +964,42 @@ bool CppExpressionEvaluator::evaluateArgumentList(
 }
 
 bool CppExpressionEvaluator::evaluateArguments(
-        const TokenList &tokens, int &index, const PStatement &context,
+        const TokenList &tokens, int &index, int end, const PStatement &context,
         QVector<TypeInfo> &arguments, CppTypeResolver::EvaluationContext *evaluation) const
 {
-    if (index >= tokens.count() || tokens[index].text != "(")
+    if (index >= end || tokens[index].text != "(")
         return false;
     ++index;
-    if (index < tokens.count() && tokens[index].text == ")") {
+    if (index < end && tokens[index].text == ")") {
         ++index;
         return true;
     }
-    while (index < tokens.count()) {
-        if (tokens[index].text == "{" && tokens[index].matchIndex == index + 1) {
+    while (index < end) {
+        if (tokens[index].text == "{" && tokens[index].matchingBracketIndex == index + 1) {
             index += 2;
             arguments.append(TypeInfo{});
         } else {
-            EvalResult argument = evaluateBinary(tokens, index, context, 2, evaluation);
+            EvalResult argument = evaluateBinary(tokens, index, end, context, 2, evaluation);
             if (!argument.isValid())
                 return false;
+            if (argument.kind == EvalStatementKind::Function) {
+                PStatement fnStmt = argument.statement ? argument.statement : argument.baseStatement;
+                if (isFunctionStatement(fnStmt)) {
+                    const auto *fn = static_cast<const FunctionStatement *>(fnStmt.get());
+                    QVector<TypeDerivation> derivations;
+                    derivations.append(TypeDerivation::pointer());
+                    derivations.append(TypeDerivation::function(fn->parameters));
+                    derivations += argument.type.derivations;
+                    argument.type.derivations = derivations;
+                }
+            }
             arguments.append(argument.type);
         }
-        if (index < tokens.count() && tokens[index].text == ",") {
+        if (index < end && tokens[index].text == ",") {
             ++index;
             continue;
         }
-        if (index < tokens.count() && tokens[index].text == ")") {
+        if (index < end && tokens[index].text == ")") {
             ++index;
             return true;
         }
@@ -1031,14 +1096,14 @@ PStatement CppExpressionEvaluator::findVisibleStatement(const QString &name,
     while (scope) {
         if (PStatement result = findDirectStatement(scope, name))
             return result;
-        const QSet<QString> *usingList = scope->kind == StatementKind::Namespace
-                ? &std::dynamic_pointer_cast<NamespaceStatement>(scope)->usingList
-                : &std::dynamic_pointer_cast<Statement>(scope)->usingList;
+        static const QSet<QString> emptyUsingList;
+        const QSet<QString> *usingList = isScopeStatement(scope)
+                ? &static_cast<const ScopeStatement *>(scope.get())->usingList
+                : &emptyUsingList;
         for (const QString &usingName : *usingList) {
             PStatement target = mResolver.findStatement(usingName, scope);
             if (target && (target->kind == StatementKind::Namespace
-                           || target->kind == StatementKind::EnumType
-                           || target->kind == StatementKind::EnumClassType)) {
+                           || isEnumDeclarationKind(target->kind))) {
                 if (PStatement result = findDirectStatement(target, name))
                     return result;
             }
@@ -1057,14 +1122,14 @@ PStatement CppExpressionEvaluator::findVisibleFunction(const QString &name,
     while (scope) {
         if (PStatement result = findDirectFunction(scope, name))
             return result;
-        const QSet<QString> *usingList = scope->kind == StatementKind::Namespace
-                ? &std::dynamic_pointer_cast<NamespaceStatement>(scope)->usingList
-                : &std::dynamic_pointer_cast<Statement>(scope)->usingList;
+        static const QSet<QString> emptyUsingList;
+        const QSet<QString> *usingList = isScopeStatement(scope)
+                ? &static_cast<const ScopeStatement *>(scope.get())->usingList
+                : &emptyUsingList;
         for (const QString &usingName : *usingList) {
             PStatement target = mResolver.findStatement(usingName, scope);
             if (target && (target->kind == StatementKind::Namespace
-                           || target->kind == StatementKind::EnumType
-                           || target->kind == StatementKind::EnumClassType)) {
+                           || isEnumDeclarationKind(target->kind))) {
                 if (PStatement result = findDirectFunction(target, name))
                     return result;
             }
@@ -1080,13 +1145,29 @@ PStatement CppExpressionEvaluator::findVisibleFunction(const QString &name,
 PStatement CppExpressionEvaluator::findDirectStatement(const PStatement &scope,
                                                        const QString &name) const
 {
-    return findInMap(mModel.childrenStatements(scope), name);
+    if (PStatement direct = findInMap(mModel.childrenStatements(scope), name))
+        return direct;
+    if (scope && scope->kind == StatementKind::Class) {
+        for (const PStatement &member : mResolver.resolveMembersOfClass(scope, scope)) {
+            if (member && member->command == name)
+                return member;
+        }
+    }
+    return nullptr;
 }
 
 PStatement CppExpressionEvaluator::findDirectFunction(const PStatement &scope,
                                                       const QString &name) const
 {
-    return findFunctionInMap(mModel.childrenStatements(scope), name);
+    if (PStatement direct = findFunctionInMap(mModel.childrenStatements(scope), name))
+        return direct;
+    if (scope && scope->kind == StatementKind::Class) {
+        for (const PStatement &member : mResolver.resolveMembersOfClass(scope, scope)) {
+            if (member && member->command == name && isFunction(member))
+                return member;
+        }
+    }
+    return {};
 }
 
 ClassInstance CppExpressionEvaluator::memberReceiver(
@@ -1212,10 +1293,10 @@ bool CppExpressionEvaluator::isRightAssociative(const QString &operatorName) con
     return binaryPrecedence(operatorName) == 2;
 }
 
-int CppExpressionEvaluator::skipBalanced(const TokenList &tokens, int index) const
+int CppExpressionEvaluator::skipBalanced(const TokenList &tokens, int index, int end) const
 {
-    if (index < 0 || index >= tokens.count())
-        return tokens.count();
-    int target = tokens[index].matchIndex;
-    return target > index && target < tokens.count() ? target + 1 : index + 1;
+    if (index < 0 || index >= end)
+        return end;
+    int target = tokens[index].matchingBracketIndex;
+    return target > index && target < end ? target + 1 : index + 1;
 }

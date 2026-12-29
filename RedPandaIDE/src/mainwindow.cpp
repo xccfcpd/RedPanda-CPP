@@ -157,7 +157,7 @@ static QModelIndex classBrowserIndexForCurrentSymbol(
     PStatement statement = editor->parser()->findStatementOf(
                 editor->filename(),
                 CppExpressionExtractor::extract(editor, editor->syntaxer(), pos),
-                pos.line);
+                pos.line, pos.ch);
     if (!statement)
         return QModelIndex();
     StatementOccurrence declaration = statementDeclarationForNavigation(
@@ -218,14 +218,17 @@ MainWindow::MainWindow(QWidget *parent)
     //statusBar takes the owner ships
     mFileInfoStatus=new QLabel(this);
     mFileEncodingStatus = new LabelWithMenu(this);
+    mLineEndingStatus = new LabelWithMenu(this);
     mFileModeStatus = new QLabel(this);
 
     mFileInfoStatus->setStyleSheet("margin-left:5px; margin-right:5px");
     mFileEncodingStatus->setStyleSheet("margin-left:5px; margin-right:5px");
+    mLineEndingStatus->setStyleSheet("margin-left:5px; margin-right:5px");
     mFileModeStatus->setStyleSheet("margin-left:5px; margin-right:5px");
     prepareTabInfosData();
     prepareTabMessagesData();
     ui->statusbar->insertPermanentWidget(0,mFileModeStatus);
+    ui->statusbar->insertPermanentWidget(0,mLineEndingStatus);
     ui->statusbar->insertPermanentWidget(0,mFileEncodingStatus);
     ui->statusbar->insertPermanentWidget(0,mFileInfoStatus);
     mEditorManager = new EditorManager(ui->EditorTabsLeft,
@@ -350,6 +353,7 @@ MainWindow::MainWindow(QWidget *parent)
     ui->menuFile->insertMenu(ui->actionPrint,mMenuExport);
 
     buildEncodingMenu();
+    buildNewlineMenu();
 
     mMenuRecentProjects = new QMenu();
     mMenuRecentProjects->setTitle(tr("Recent Projects"));
@@ -647,6 +651,40 @@ void MainWindow::updateForEncodingInfo(const Editor* editor) {
         ui->actionEncode_in_UTF_8->setChecked(false);
         ui->actionEncode_in_UTF_8_BOM->setChecked(false);
     }
+}
+
+void MainWindow::updateForLineEndingInfo(const Editor *editor)
+{
+    if (mQuitting || mMenuNewline == nullptr || mLineEndingStatus == nullptr)
+        return;
+    const QList<QAction*> actions = mMenuNewline->actions();
+    if (editor != nullptr && editor->isVisible()) {
+        const NewlineType type = editor->getNewlineType();
+        QString text = QStringLiteral(" CRLF ");
+        if (type == NewlineType::Unix) {
+            text = QStringLiteral(" LF ");
+        } else if (type == NewlineType::MacOld) {
+            text = QStringLiteral(" CR ");
+        }
+        mLineEndingStatus->setText(text);
+        for (QAction *action : actions)
+            action->setChecked(action->data().toInt() == int(type));
+        mMenuNewline->setEnabled(true);
+    } else {
+        mLineEndingStatus->setText("");
+        for (QAction *action : actions)
+            action->setChecked(false);
+        mMenuNewline->setEnabled(false);
+    }
+}
+
+void MainWindow::applyNewlineTypeToCurrentEditor(NewlineType type)
+{
+    Editor *editor = mEditorManager->getEditor();
+    if (editor == nullptr || editor->getNewlineType() == type)
+        return;
+    editor->setNewlineType(type);
+    editor->setModified(true);
 }
 
 void MainWindow::updateEditorSettings()
@@ -1230,6 +1268,7 @@ void MainWindow::applySettings()
     qApp->setPalette(appTheme->palette());
     //fix for qstatusbar bug
     mFileEncodingStatus->setPalette(appTheme->palette());
+    mLineEndingStatus->setPalette(appTheme->palette());
     mFileModeStatus->setPalette(appTheme->palette());
     mFileInfoStatus->setPalette(appTheme->palette());
     ui->EditorTabsLeft->tabBar()->setPalette(appTheme->palette());
@@ -1459,6 +1498,7 @@ void MainWindow::refreshInfosForEditor(Editor *e)
     updateAppTitle(e);
     updateEditorActions(e);
     updateForEncodingInfo(e);
+    updateForLineEndingInfo(e);
     updateStatusbarForLineCol(e);
     updateForStatusbarModeInfo(e);
 }
@@ -1466,6 +1506,7 @@ void MainWindow::refreshInfosForEditor(Editor *e)
 void MainWindow::removeInfosForEditor()
 {
     updateForEncodingInfo(nullptr);
+    updateForLineEndingInfo(nullptr);
     updateStatusbarForLineCol(nullptr);
     updateForStatusbarModeInfo(nullptr);
 }
@@ -1999,8 +2040,11 @@ Editor* MainWindow::openFile(QString filename, bool activate, FileType fileType,
         if (fileType != FileType::None)
             editor->setFileType(fileType);
         if (activate) {
+            Editor *currentEditor = mEditorManager->getEditor();
+            bool currentFileChanged = !currentEditor
+                    || currentEditor->filename().compare(editor->filename(), PATH_SENSITIVITY) != 0;
             mEditorManager->activeEditor(editor,true);
-            if (!openingFiles() && !openingProject())
+            if (currentFileChanged && !openingFiles() && !openingProject())
                 editor->reparse();
         }
         return editor;
@@ -3066,6 +3110,12 @@ void MainWindow::showRenameError(RenameResult result)
     case RenameResult::FileAccess:
         message = tr("Can't open or save a file for rename.");
         break;
+    case RenameResult::EncodingError:
+        message = tr("Can't determine encoding of a file for rename.");
+        break;
+    case RenameResult::NotRenameable:
+        message = tr("This symbol cannot be renamed.");
+        break;
     case RenameResult::Success:
     case RenameResult::NoSelection:
         return;
@@ -3888,6 +3938,7 @@ void MainWindow::loadLastOpens()
     if (focusedEditor) {
         updateEditorActions(focusedEditor);
         updateForEncodingInfo(focusedEditor);
+        updateForLineEndingInfo(focusedEditor);
         focusedEditor->checkSyntaxInBack();
         focusedEditor->reparseTodo();
     }
@@ -4029,6 +4080,9 @@ void MainWindow::buildContextMenus()
     mFileEncodingStatus->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(mFileEncodingStatus,&QWidget::customContextMenuRequested,
              this, &MainWindow::onFileEncodingContextMenu);
+    mLineEndingStatus->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(mLineEndingStatus,&QWidget::customContextMenuRequested,
+             this, &MainWindow::onLineEndingContextMenu);
 
     //menu for files view
     ui->treeFiles->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -4122,6 +4176,24 @@ void MainWindow::buildNewlineMenu()
 {
     mMenuNewline = new QMenu(this);
     mMenuNewline->setTitle(tr("Newline"));
+
+    QActionGroup *group = new QActionGroup(mMenuNewline);
+    group->setExclusive(true);
+    auto addItem = [this, group](const QString &text, NewlineType type) {
+        QAction *action = new QAction(text, mMenuNewline);
+        action->setCheckable(true);
+        action->setData(int(type));
+        group->addAction(action);
+        mMenuNewline->addAction(action);
+        connect(action, &QAction::triggered, this, [this, type]() {
+            applyNewlineTypeToCurrentEditor(type);
+        });
+    };
+    addItem(tr("Unix (LF)"), NewlineType::Unix);
+    addItem(tr("Old Mac (CR)"), NewlineType::MacOld);
+    addItem(tr("Windows (CR/LF)"), NewlineType::Windows);
+
+    ui->menuEdit->insertMenu(ui->actionFoldAll, mMenuNewline);
 }
 
 void MainWindow::maximizeEditor()
@@ -4447,6 +4519,12 @@ void MainWindow::onFileEncodingContextMenu(const QPoint &pos)
 {
     if (mMenuEncoding->isEnabled())
         mMenuEncoding->exec(mFileEncodingStatus->mapToGlobal(pos));
+}
+
+void MainWindow::onLineEndingContextMenu(const QPoint &pos)
+{
+    if (mMenuNewline->isEnabled())
+        mMenuNewline->exec(mLineEndingStatus->mapToGlobal(pos));
 }
 
 void MainWindow::onFilesViewContextMenu(const QPoint &pos)
@@ -5223,7 +5301,7 @@ void MainWindow::onClassBrowserGotoDeclaration()
     if (!declaration.range.start.isValid())
         return;
     openFileWithContext(declaration.fileName, FileType::None, QString(),
-                        QSynedit::CharPos{declaration.range.start.ch, declaration.range.start.line});
+                        QSynedit::CharPos{declaration.range.start.column, declaration.range.start.line});
 }
 
 void MainWindow::onClassBrowserGotoDefinition()
@@ -5242,7 +5320,7 @@ void MainWindow::onClassBrowserGotoDefinition()
     if (!definition.range.start.isValid())
         return;
     openFileWithContext(definition.fileName, FileType::None, QString(),
-                        QSynedit::CharPos{definition.range.start.ch, definition.range.start.line});
+                        QSynedit::CharPos{definition.range.start.column, definition.range.start.line});
 }
 
 void MainWindow::onClassBrowserSortByType()
@@ -8318,7 +8396,7 @@ void MainWindow::on_classBrowser_doubleClicked(const QModelIndex &index)
     if (!target.range.start.isValid())
         return;
     openFileWithContext(target.fileName, FileType::None, QString(),
-                        QSynedit::CharPos{target.range.start.ch, target.range.start.line});
+                        QSynedit::CharPos{target.range.start.column, target.range.start.line});
 }
 
 const PTodoParser &MainWindow::todoParser() const
@@ -9161,7 +9239,13 @@ void MainWindow::on_actionRename_Symbol_triggered()
                                       false);
     }
     PStatement oldStatement = editor->parser()->findStatementOf(
-                editor->filename(), expression, oldCaret.line);
+                editor->filename(), expression, oldCaret.line, oldCaret.ch);
+    if (!oldStatement) {
+        if (PStatement functionScope = editor->parser()->findFunctionAt(
+                    editor->filename(), oldCaret.line))
+            oldStatement = editor->parser()->findStatementOf(
+                        editor->filename(), expression, functionScope);
+    }
     bool isUndefinedLocalVar = !oldStatement;
     if (isUndefinedLocalVar && expression.size() != 1)
         return;
@@ -9441,25 +9525,25 @@ void MainWindow::on_btnReplace_clicked()
         } else {
             editor = mEditorManager->getOpenedEditor(file->filename);
         }
-        bool needSave=false;
-        std::shared_ptr<Editor> pEditor;
-        if (editor) {
-            editor->clearSelection();
-        } else {
-            needSave=true;
-            pEditor = std::make_shared<Editor>(nullptr);
-            editor = pEditor.get();
-            QByteArray encoding;
-            editor->setSyntaxer(SyntaxerManager::getSyntaxer(QSynedit::ProgrammingLanguage::CPP));
+        if (!editor) {
             try {
-                editor->loadFromFile(file->filename,ENCODING_AUTO_DETECT,encoding);
+                if (SearchResultReplacer::replaceInUnopenedFile(
+                            file->filename, *results, *file, newWord)
+                        != SearchResultReplaceError::None) {
+                    QMessageBox::critical(this,
+                                          tr("Replace Error"),
+                                          tr("Contents has changed since last search!"));
+                    return;
+                }
             } catch(FileError e) {
                 QMessageBox::critical(this,
                                       tr("Replace Error"),
                                       e.reason());
                 return;
             }
+            continue;
         }
+        editor->clearSelection();
         if (SearchResultReplacer::replaceSelected(
                     *editor, *results, *file, newWord)
                 != SearchResultReplaceError::None) {
@@ -9467,18 +9551,6 @@ void MainWindow::on_btnReplace_clicked()
                                   tr("Replace Error"),
                                   tr("Contents has changed since last search!"));
             return;
-        }
-        if (needSave) {
-            QByteArray realEncoding;
-            QFile toFile(file->filename);
-            try {
-                editor->saveToFile(toFile,editor->editorEncoding(), realEncoding);
-            } catch(FileError e) {
-                QMessageBox::critical(this,
-                                      tr("Replace Error"),
-                                      e.reason());
-                return;
-            }
         }
     }
     showSearchReplacePanel(false);

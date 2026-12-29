@@ -23,22 +23,16 @@
 #include <QVector>
 #include <QDateTime>
 #include <memory>
+#include <vector>
+#include <QHash>
 #include <functional>
-#include "pptoken.h"
 #include "cpptypes.h"
 #include "cppscopes.h"
+#include "preprocessedtoken.h"
+#include "qt_utils/stringviewhashmap.h"
 
 using GetFileStreamFunc = std::function<bool (const QString&, QStringList&, int &)>;
 using GetFileVersionFunc = std::function<int (const QString&)>;
-
-enum class ParserLanguage {
-    None,
-    C,
-    CPlusPlus,
-#ifdef ENABLE_SDCC
-    SDCC,
-#endif
-};
 
 inline uint qHash(const ParserLanguage& value, uint seed) {
     return qHash((int)value, seed);
@@ -61,45 +55,16 @@ struct Define {
     QString value;
     QString filename;
     bool hardCoded;// if true, don't free memory (points to hard defines)
-    // fields for the pp-token expansion engine (phase 0.6)
-    QVector<PpToken> valueTokens; // tokenized body of an object-like macro
     QStringList paramNames; // parameter names in order ("..." for variadics)
-    ReplTokenList replacementList; // precompiled replacement list
+    MacroReplacementList replacementEntries; // views into value
+    SourcePosition sourcePosition;
+    int activeExpansionDepth = 0;
 };
 
 using PDefine = std::shared_ptr<Define>;
 
 using DefineMap = QHash<QString,PDefine>;
 using PDefineMap = std::shared_ptr<DefineMap>;
-
-enum class KeywordType {
-    SkipItself,  // skip itself
-    SkipNextSemicolon, // move to ; and skip it
-    SkipNextColon, // move to : and skip it
-    SkipNextParenthesis, // move to ) and skip it
-    MoveToLeftBrace,// move to {
-//    MoveToRightBrace, // move to }
-    For, //for
-    Catch, //catch
-    Public, // public
-    Private,
-    Protected,
-    Friend,
-    Struct, // struct/class/enum
-    Enum, //enum
-    Inline, // inline
-    Namespace, //namespace
-    Typedef, //typedef
-    Using, //using
-    DeclType, // decltype
-    Operator, //operator
-    Concept, //concept
-    If, //If
-    Requires, //requires
-    None, // It's a keyword but don't process here
-    Extern,
-    NotKeyword
-};
 
 enum class StatementKind  {
     Preprocessor,
@@ -135,6 +100,45 @@ inline uint qHash(const StatementKind& value, uint seed) {
     return qHash((int)value, seed);
 }
 
+// StatementKind classification helpers (exact sets documented per function).
+// isTypeScopeKind: named type/namespace scope kinds.
+inline constexpr bool isTypeScopeKind(StatementKind kind)
+{
+    switch (kind) {
+    case StatementKind::Class:
+    case StatementKind::Namespace:
+    case StatementKind::EnumType:
+    case StatementKind::EnumClassType:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// isCompletionTypeKind: set accepted by the completion popup's type filter.
+// Note: keeps the historical set (includes Namespace, Typedef and Preprocessor).
+inline constexpr bool isCompletionTypeKind(StatementKind kind)
+{
+    return isTypeScopeKind(kind) || kind == StatementKind::Typedef
+            || kind == StatementKind::Preprocessor;
+}
+
+inline constexpr bool isConstructorOrDestructorKind(StatementKind kind)
+{
+    return kind == StatementKind::Constructor || kind == StatementKind::Destructor;
+}
+
+// Enum type declarations (EnumType / EnumClassType), not enum enumerators (Enum).
+inline constexpr bool isEnumDeclarationKind(StatementKind kind)
+{
+    return kind == StatementKind::EnumType || kind == StatementKind::EnumClassType;
+}
+
+inline constexpr bool isAliasOrTypedefKind(StatementKind kind)
+{
+    return kind == StatementKind::Alias || kind == StatementKind::Typedef;
+}
+
 enum class StatementScope {
     Global,
     Local,
@@ -165,11 +169,6 @@ enum class EvalStatementKind {
     Preprocessor
 };
 
-struct StatementMatchPosition{
-    uint16_t start;
-    uint16_t end;
-};
-
 enum class StatementProperty {
     None =                0x0,
     Static =              0x0001,
@@ -187,20 +186,23 @@ enum class StatementProperty {
     Volatile =            0x1000,
     LvalueReference =     0x2000,
     RvalueReference =     0x4000,
-    Variadic =            0x8000
+    Variadic =            0x8000,
+    PureVirtual =         0x10000,
+    HasDefaultInitializer = 0x20000,
+    FunctionType          = 0x40000 // bare function type typedef (e.g. typedef void Fn(int)), not a pointer
 };
 
 Q_DECLARE_FLAGS(StatementProperties, StatementProperty)
 
 Q_DECLARE_OPERATORS_FOR_FLAGS(StatementProperties)
 
-using PStatementMathPosition = std::shared_ptr<StatementMatchPosition>;
 
 struct AbstractStatement;
 using PStatement = std::shared_ptr<AbstractStatement>;
 using StatementList = QList<PStatement>;
 using PStatementList = std::shared_ptr<StatementList>;
-using StatementMap = QMultiMap<QString, std::weak_ptr<AbstractStatement>>;
+using StatementMap = QMultiMap<QString, PStatement>;
+using WeakStatementMap = QMultiMap<QString, std::weak_ptr<AbstractStatement>>;
 
 inline uint qHash(const PStatement& statement, uint seed) {
     return qHash(statement.get(),seed);
@@ -213,63 +215,140 @@ struct StatementOccurrence {
     DeclSpecifierProperties declSpecifierProperties;
 };
 
+inline constexpr uint32_t CM_Abstract = 1u << 0;
+inline constexpr uint32_t CM_InlineAlias = 1u << 1;
+inline constexpr uint32_t CM_Statement = 1u << 2;
+inline constexpr uint32_t CM_Declarator = 1u << 3;
+inline constexpr uint32_t CM_Scope = 1u << 4;
+inline constexpr uint32_t CM_Namespace = 1u << 5;
+inline constexpr uint32_t CM_Class = 1u << 6;
+inline constexpr uint32_t CM_EnumScope = 1u << 7;
+inline constexpr uint32_t CM_Function = 1u << 8;
+inline constexpr uint32_t CM_BodyScope = 1u << 9;
+
 struct AbstractStatement {
+    static constexpr uint32_t FamilyBit = CM_Abstract;
+    static constexpr uint32_t FamilyMask = FamilyBit;
+
+protected:
+    AbstractStatement() = default;
+
+public:
     std::weak_ptr<AbstractStatement> parentScope; // parent class/struct/namespace scope, use weak pointer to prevent circular reference
     QString command; // identifier/name of statement "foo"
     StatementKind kind; // kind of statement class/variable/function/etc
     StatementScope scope; // global/local/classlocal
     StatementAccessibility accessibility; // protected/private/public
+    uint32_t familyMask = CM_Abstract; // C++ ancestor family bits for direct static_cast after type check
     StatementOccurrence definition;
     QString fullName; // fullname(including class and namespace), ClassA::foo
     StatementProperties properties;
+    DeclSpecifierProperties declSpecifierProperties;
     QMultiHash<QString, StatementOccurrence> declarations;
-
-    // fields for code completion
-    int usageCount; //Usage Count
-    uint16_t matchPosTotal; // total of matched positions
-    uint16_t matchPosSpan; // distance between the first match pos and the last match pos;
-    uint16_t firstMatchLength; // length of first match;
-    uint16_t caseMatched; // if match with case
-    QList<PStatementMathPosition> matchPositions;
 
     virtual ~AbstractStatement() = default;
 };
 
-struct Statement : AbstractStatement {
-    TypeInfo typeInfo;
-    QString args; // Parameter or declarator suffix text, without function cv/ref qualifiers
-    QVector<ParameterInfo> parameters;
-    QString value; // Macro/typedef text or a constexpr variable template initializer
-    TemplateDeclarationKind templateKind = TemplateDeclarationKind::None;
-    DeclaratorDefinitionKind definitionKind = DeclaratorDefinitionKind::None;
-    QString templateRequiresClause;
-    QString requiresClause;
-    NoexceptKind noexceptKind = NoexceptKind::None;
-    QString noexceptExpression;
-    QString trailingReturnType;
-    TypeInfo templatePattern;
-    QVector<TemplateParameterInfo> templateParameters;
-    int functionTemplateParameterCount = -1;
-    QVector<QString> inheritedDefaultArgumentTexts;
-    DeclSpecifierProperties declSpecifierProperties;
-    ClassKey classKey = ClassKey::Class;
-    StatementMap children;
-    QSet<QString> friends; // friend class / functions
-    QSet<QString> usingList; // using namespaces
-    QStringList baseClasses;
-    QString normalizedArgs;// Canonical parameter signature without ordinary parameter names
-    QSet<QString> lambdaCaptures;
-};
-
-struct NamespaceStatement : AbstractStatement {
-    DeclSpecifierProperties declSpecifierProperties;
-    StatementMap children;
-    QSet<QString> usingList; // using namespaces
-};
-
+// Only leaf classes are instantiated. Always check kind/familyMask before static_cast (guard need not be adjacent).
 struct InlineAliasStatement : AbstractStatement {
+    static constexpr uint32_t FamilyBit = CM_InlineAlias;
+    static constexpr uint32_t FamilyMask = AbstractStatement::FamilyMask | FamilyBit;
+
     std::weak_ptr<AbstractStatement> target;
 };
+
+struct Statement : AbstractStatement {
+    static constexpr uint32_t FamilyBit = CM_Statement;
+    static constexpr uint32_t FamilyMask = AbstractStatement::FamilyMask | FamilyBit;
+
+protected:
+    Statement() = default;
+
+public:
+    TypeInfo typeInfo;
+    QString value; // Macro/typedef text, variable initializer text or a constexpr variable template initializer
+    QString args; // Macro parameter, parameter or declarator suffix text, without function cv/ref qualifiers
+    QString normalizedArgs;// Canonical parameter signature without ordinary parameter names
+    QVector<TemplateParameterInfo> templateParameters;
+    QVector<QString> inheritedDefaultArgumentTexts; // Inherited default template arguments, indexed by template parameter
+    PTypeInfo templatePattern; // Non-null only for partial/explicit template specialization
+    QString templateRequiresClause;
+    TemplateDeclarationKind templateKind = TemplateDeclarationKind::None;
+    int functionTemplateParameterCount = -1;
+};
+
+struct DeclaratorStatement : Statement {
+    static constexpr uint32_t FamilyBit = CM_Declarator;
+    static constexpr uint32_t FamilyMask = Statement::FamilyMask | FamilyBit;
+};
+
+struct ScopeStatement : Statement {
+    static constexpr uint32_t FamilyBit = CM_Scope;
+    static constexpr uint32_t FamilyMask = Statement::FamilyMask | FamilyBit;
+
+protected:
+    ScopeStatement() = default;
+
+public:
+    StatementMap children;
+    QSet<QString> usingList; // using namespaces
+};
+
+struct NamespaceStatement : ScopeStatement {
+    static constexpr uint32_t FamilyBit = CM_Namespace;
+    static constexpr uint32_t FamilyMask = ScopeStatement::FamilyMask | FamilyBit;
+};
+
+struct DeductionGuideInfo {
+    QVector<TemplateParameterInfo> templateParameters;
+    QVector<ParameterInfo> parameters;
+    QString trailingReturnType;
+    QString fileName;
+    QString boundaryAncestor;
+    SourcePosition position;
+};
+
+struct ClassStatement : ScopeStatement {
+    static constexpr uint32_t FamilyBit = CM_Class;
+    static constexpr uint32_t FamilyMask = ScopeStatement::FamilyMask | FamilyBit;
+
+    QStringList baseClasses;
+    QVector<DeductionGuideInfo> deductionGuides;
+    ClassKey classKey = ClassKey::Class;
+};
+
+struct EnumScopeStatement : ScopeStatement {
+    static constexpr uint32_t FamilyBit = CM_EnumScope;
+    static constexpr uint32_t FamilyMask = ScopeStatement::FamilyMask | FamilyBit;
+};
+
+struct FunctionStatement : ScopeStatement {
+    static constexpr uint32_t FamilyBit = CM_Function;
+    static constexpr uint32_t FamilyMask = ScopeStatement::FamilyMask | FamilyBit;
+
+    QVector<ParameterInfo> parameters;
+    QString noexceptExpression;
+    QString requiresClause;
+    QString trailingReturnType;
+    NoexceptKind noexceptKind = NoexceptKind::None;
+    DeclaratorDefinitionKind definitionKind = DeclaratorDefinitionKind::None;
+};
+
+struct BodyScopeStatement : ScopeStatement {
+    static constexpr uint32_t FamilyBit = CM_BodyScope;
+    static constexpr uint32_t FamilyMask = ScopeStatement::FamilyMask | FamilyBit;
+};
+
+// Bit-test type predicates only; they never cast. Use them (or kind checks) before static_cast.
+inline bool isScopeStatement(const PStatement &statement)
+{
+    return statement && (statement->familyMask & ScopeStatement::FamilyBit);
+}
+
+inline bool isFunctionStatement(const PStatement &statement)
+{
+    return statement && (statement->familyMask & FunctionStatement::FamilyBit);
+}
 
 inline bool statementHasDefinition(const PStatement &statement) {
     return statement->properties.testFlag(StatementProperty::HasDefinition);
@@ -331,6 +410,8 @@ public:
                              const QString &command, const QString &fullName) {
         if (kind == StatementKind::Namespace)
             return createNamespace(parentScope, command, fullName);
+        if (kind == StatementKind::InlineAlias)
+            return createInlineAlias(parentScope, command, fullName, PStatement());
         return createNormal(kind, parentScope, command, fullName);
     }
     static std::shared_ptr<Statement> createUnknown(const PStatement &parentScope, const QString &command, const QString &fullName) { return createNormal(StatementKind::Unknown, parentScope, command, fullName); }
@@ -368,33 +449,45 @@ public:
 private:
     static std::shared_ptr<Statement> createNormal(StatementKind kind, const PStatement &parentScope,
                                                    const QString &command, const QString &fullName) {
-        return createTyped<Statement>(kind, parentScope, command, fullName);
+        switch (kind) {
+        case StatementKind::Class:
+            return createTyped<ClassStatement>(kind, parentScope, command, fullName);
+        case StatementKind::EnumType:
+        case StatementKind::EnumClassType:
+            return createTyped<EnumScopeStatement>(kind, parentScope, command, fullName);
+        case StatementKind::Function:
+        case StatementKind::Constructor:
+        case StatementKind::Destructor:
+        case StatementKind::OverloadedOperator:
+        case StatementKind::LiteralOperator:
+            return createTyped<FunctionStatement>(kind, parentScope, command, fullName);
+        case StatementKind::Block:
+        case StatementKind::Lambda:
+            return createTyped<BodyScopeStatement>(kind, parentScope, command, fullName);
+        default:
+            return createTyped<DeclaratorStatement>(kind, parentScope, command, fullName);
+        }
     }
     template<typename T>
     static std::shared_ptr<T> createTyped(StatementKind kind, const PStatement &parentScope,
                                           const QString &command, const QString &fullName) {
         auto statement = std::make_shared<T>();
+        statement->familyMask = T::FamilyMask;
         statement->parentScope = parentScope;
         statement->command = command;
         statement->fullName = fullName;
         statement->kind = kind;
         statement->scope = StatementScope::Global;
         statement->accessibility = StatementAccessibility::None;
-        statement->usageCount = 0;
-        statement->matchPosTotal = 0;
-        statement->matchPosSpan = 0;
-        statement->firstMatchLength = 0;
-        statement->caseMatched = 0;
         return statement;
     }
 };
 
 inline QString statementType(const PStatement &statement) {
-    if (!statement || statement->kind == StatementKind::Namespace)
+    if (!statement || statement->kind == StatementKind::Namespace
+            || statement->kind == StatementKind::InlineAlias)
         return QString();
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
-    if (!normal)
-        return QString();
+    const auto *normal = static_cast<const Statement *>(statement.get());
     QString result;
     if (normal->declSpecifierProperties.testFlag(DeclSpecifierProperty::Static))
         result = "static ";
@@ -414,7 +507,8 @@ inline QString statementType(const PStatement &statement) {
         hasPointer |= derivation.kind == TypeDerivationKind::Pointer;
     }
     for (int i = compatibleType.derivations.count() - 1; i >= 0; --i) {
-        if (statement->properties.testFlag(StatementProperty::FunctionPointer)
+        if ((statement->properties.testFlag(StatementProperty::FunctionPointer)
+                || statement->properties.testFlag(StatementProperty::FunctionType))
                 && compatibleType.derivations[i].kind == TypeDerivationKind::Function) {
             compatibleType.derivations.remove(0, i + 1);
             break;
@@ -445,15 +539,17 @@ inline QString statementFunctionSuffix(const PStatement &statement) {
 }
 
 inline QString statementDisplayArgs(const PStatement &statement) {
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
-    return normal ? normal->args + statementFunctionSuffix(statement) : QString();
+    if (!statement || statement->kind == StatementKind::Namespace
+            || statement->kind == StatementKind::InlineAlias)
+        return {};
+    return static_cast<const Statement *>(statement.get())->args + statementFunctionSuffix(statement);
 }
 
 inline QStringList statementFunctionParameters(const PStatement &statement) {
     QStringList result;
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
-    if (!normal)
+    if (!isFunctionStatement(statement))
         return result;
+    const auto *normal = static_cast<const FunctionStatement *>(statement.get());
     for (const ParameterInfo &parameter : normal->parameters) {
         QString text = parameter.toString();
         if (!parameter.defaultArgumentText.isEmpty())
@@ -466,11 +562,13 @@ inline QStringList statementFunctionParameters(const PStatement &statement) {
 }
 
 inline bool statementHasParameters(const PStatement &statement) {
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
-    if (!normal)
+    if (!statement)
         return false;
     if (statement->kind == StatementKind::Preprocessor)
-        return normal->args != "()";
+        return static_cast<const Statement *>(statement.get())->args != "()";
+    if (!isFunctionStatement(statement))
+        return false;
+    const auto *normal = static_cast<const FunctionStatement *>(statement.get());
     bool hasParameters = !normal->parameters.isEmpty();
     if (normal->parameters.count() == 1) {
         const ParameterInfo &parameter = normal->parameters.first();
@@ -538,13 +636,12 @@ public:
     ParsedFileInfo(const QString& fileName): mFileName {fileName} { }
     ParsedFileInfo(const ParsedFileInfo&)=delete;
     ParsedFileInfo& operator=(const ParsedFileInfo&)=delete;
-    void setBranchVisibility(const QMap<int, bool> &branches) { mBranches = branches; }
-    bool isLineVisible(int line) const;
+    void setBranchActiveByLine(const QMap<int, bool> &branches) { mBranchActiveByLine = branches; }
+    bool isLineInActiveBranch(int line) const;
     void addInclude(const QString &fileName) { mIncludes.insert(fileName); }
     void addDirectInclude(const QString &fileName) { mDirectIncludes.append(fileName); }
     bool including(const QString &fileName) const { return mIncludes.contains(fileName); }
     PStatement findScopeAt(const SourcePosition &position) const { return mScopes.findScopeAt(position); }
-    PStatement findScopeAtLine(int line) const { return mScopes.findScopeAtLine(line); }
     void addStatement(const PStatement &statement) { mStatements.insert(statement->fullName,statement); }
     void removeStatement(const PStatement &statement) {
         for (auto it = mStatements.find(statement->fullName);
@@ -557,18 +654,15 @@ public:
         }
     }
     void clearStatements() { mStatements.clear(); }
-    void addScope(const SourceRange &range, const PStatement &scope, int parentIndex = -1) {
-        mScopes.addScope(range, scope, parentIndex);
-    }
-    void addScope(const SourceRange &range, const PStatement &scope, const PStatement &parentScope) {
-        mScopes.addScope(range, scope, parentScope);
+    int addScope(const SourceRange &range, const PStatement &scope, int parentIndex = -1) {
+        return mScopes.addScope(range, scope, parentIndex);
     }
     void removeLastScope() { mScopes.removeLastScope(); }
     PStatement lastScope() const { return mScopes.lastScope(); }
     void addUsing(const QString &usingSymbol) { mUsings.insert(usingSymbol); }
 
     QString fileName() const { return mFileName; }
-    const StatementMap& statements() const { return mStatements; }
+    const WeakStatementMap& statements() const { return mStatements; }
     const QSet<QString>& usings() const { return mUsings; }
     const QStringList& directIncludes() const { return mDirectIncludes; }
     const QSet<QString>& includes() const { return mIncludes; }
@@ -589,9 +683,9 @@ private:
     QSet<QString> mIncludes;
     QStringList mDirectIncludes; //We need order here.
     QSet<QString> mUsings; // namespaces it usings
-    StatementMap mStatements; // but we don't save temporary statements (full name as key)
+    WeakStatementMap mStatements; // but we don't save temporary statements (full name as key)
     CppScopes mScopes; // int is start line of the statement scope
-    QMap<int,bool> mBranches;
+    QMap<int,bool> mBranchActiveByLine;
     QDateTime mLastModified;
     qint64 mFileSize = -1;
     int mContentVersion = 0;
@@ -659,9 +753,8 @@ using PReplayRecord = std::shared_ptr<ReplayRecord>;
 
 extern QStringList cppDirectives;
 extern QStringList javadocTags;
-extern QMap<QString,KeywordType> CppKeywords;
 #ifdef ENABLE_SDCC
-extern QMap<QString,KeywordType> SDCCKeywords;
+extern QSet<QString> SDCCKeywords;
 extern QSet<QString> SDCCTypeKeywords;
 #endif
 extern QSet<QString> CppControlKeyWords;
@@ -684,15 +777,14 @@ QString getHeaderFilename(const QString& relativeTo, const QString& line,
 
 QString getLocalHeaderFilename(const QString& relativeTo, const QString& fileName);
 
-QString getSystemHeaderFilename(const QString& fileName, const QStringList& includePaths);
+QString getSystemHeaderFilename(const QString& fileName, const QStringList& includePaths,
+                               int fromIndex = 0);
 bool isSystemHeaderFile(const QString& fileName, const QSet<QString>& includePaths);
 bool isHFile(const QString& filename);
 bool isCFile(const QString& filename);
 bool isCppFile(const QString& filename);
 bool isCppKeyword(const QString& word);
 bool isCppControlKeyword(const QString& word);
-bool isScopeTypeKind(StatementKind kind);
-bool isTypeKind(StatementKind kind);
 MemberOperatorType getOperatorType(const QString& phrase, int index);
 QStringList getOwnerExpressionAndMember(
         const QStringList expression,

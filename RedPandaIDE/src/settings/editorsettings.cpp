@@ -33,6 +33,16 @@ void EditorSettings::setDefaultEncoding(const QByteArray &value)
     mDefaultEncoding = value;
 }
 
+QString EditorSettings::defaultNewlineType() const
+{
+    return mDefaultNewlineType;
+}
+
+void EditorSettings::setDefaultNewlineType(const QString &value)
+{
+    mDefaultNewlineType = value;
+}
+
 bool EditorSettings::autoIndent() const
 {
     return mAutoIndent;
@@ -241,6 +251,16 @@ bool EditorSettings::fillIndents() const
 void EditorSettings::setFillIndents(bool newFillIndents)
 {
     mFillIndents = newFillIndents;
+}
+
+QSynedit::BlankLineIndentGuideMode EditorSettings::blankLineIndentGuideMode() const
+{
+    return mBlankLineIndentGuideMode;
+}
+
+void EditorSettings::setBlankLineIndentGuideMode(QSynedit::BlankLineIndentGuideMode value)
+{
+    mBlankLineIndentGuideMode = value;
 }
 
 int EditorSettings::mouseWheelScrollSpeed() const
@@ -922,6 +942,7 @@ void EditorSettings::doSave()
     saveValue("tab_width", mTabWidth);
     saveValue("show_indent_lines", mShowIndentLines);
     saveValue("fill_indents",mFillIndents);
+    saveValue("blank_line_indent_guides", static_cast<int>(mBlankLineIndentGuideMode));
     saveValue("rainbow_indent_guides",mRainbowIndentGuides);
     saveValue("rainbow_indents",mRainbowIndents);
 
@@ -1026,6 +1047,7 @@ void EditorSettings::doSave()
 
     //misc
     saveValue("default_encoding",mDefaultEncoding);
+    saveValue("default_newline_type",mDefaultNewlineType);
     saveValue("readonly_system_header",mReadOnlySytemHeader);
     saveValue("auto_load_last_files",mAutoLoadLastFiles);
     saveValue("default_file_cpp",mDefaultFileCpp);
@@ -1056,6 +1078,9 @@ void EditorSettings::doLoad()
     mTabWidth = intValue("tab_width",4);
     mShowIndentLines = boolValue("show_indent_lines",true);
     mFillIndents = boolValue("fill_indents", false);
+    mBlankLineIndentGuideMode = static_cast<QSynedit::BlankLineIndentGuideMode>(
+                intValue("blank_line_indent_guides",
+                         static_cast<int>(QSynedit::BlankLineIndentGuideMode::LineStart)));
     mRainbowIndentGuides = boolValue("rainbow_indent_guides", true);
     mRainbowIndents = boolValue("rainbow_indents", true);
 
@@ -1189,6 +1214,11 @@ void EditorSettings::doLoad()
         mDefaultEncoding = ENCODING_UTF8;
     else
         mDefaultEncoding = value("default_encoding", ENCODING_UTF8).toByteArray();
+#ifdef Q_OS_WIN
+    mDefaultNewlineType = stringValue("default_newline_type", QStringLiteral("CRLF"));
+#else
+    mDefaultNewlineType = stringValue("default_newline_type", QStringLiteral("LF"));
+#endif
     mAutoDetectFileEncoding = boolValue("auto_detect_file_encoding",true);
     mAutoFormatWhenSaved = boolValue("auto_format_when_saved", false);
     mRemoveTrailingSpacesWhenSaved = boolValue("remove_trailing_spaces_when_saved",false);

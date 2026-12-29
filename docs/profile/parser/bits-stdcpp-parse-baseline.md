@@ -1,5 +1,7 @@
 # bits/stdc++.h 完整解析性能基线
 
+> **2026-12-24 分项口径警告：** 本文历史表格中的 `Parse declarations` 和 `Build statements` 使用逐声明整数毫秒累加，均为低估值，不得用于阶段占比或收益归因；`Declaration 合计`、其它阶段和完整 Parse 不受此问题影响。修正证据与真实结构见 `declaration-stage-analysis-2026-12-24.md`。
+
 ## 1. 场景与方法
 
 - 第 5 节旧对照提交：`48119372 Fix std::function evaluation`；最新验收工作区见第 9 节。
@@ -173,3 +175,126 @@ Statement 比第 2 节净增 15 项已逐项核对：`numeric_limits<unsigned __
 | **中位数** | **310** | **89** | **81** | **103** | **394** | **795** |
 
 单位均为 ms。三次 Statement 数量均为 **57135**。完整解析中位数与第 8 节的 791 ms 接近；这不是相邻提交 A/B，不能将差异归因于本次结构化调整。
+
+## 10. 2026-12-23 elaborated type 声明修复验收
+
+本次修复 `struct Node value;` 和类体内 `struct Node *next;` 的声明分派，使它们进入普通声明产生式。GCC 15.3 + libstdc++，C++17，Qt 5 Release；三个独立进程各执行一次 `test_standard_library_parse_baseline`，直接运行并设置 `LC_ALL=C`，不使用详细 profile 插桩。
+
+首次冷运行为完整解析 3007 ms、预处理 2306 ms，属于明显离群值，不纳入下表稳定结果。
+
+| 次数 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整解析 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 315 | 104 | 339 | 80 | 637 | 1057 |
+| 2 | 313 | 104 | 291 | 80 | 580 | 999 |
+| 3 | 308 | 101 | 289 | 80 | 572 | 983 |
+| **中位数** | **313** | **104** | **291** | **80** | **580** | **999** |
+
+单位均为 ms。三次 Statement 数量均为 **61366**。第 9 节旧记录的完整解析中位数为 961 ms、Statement 为 61363；本次中位数高 38 ms（约 4.0%），Statement 多 3 项，但两个工作区之间包含其它主干变化，不是相邻提交 A/B，不能把耗时或数量差异直接归因于本次修复。
+
+本次专项 StatementBuilder、语法资源、补全/类浏览器和 Rename 测试均通过；Release 与 Debug 全量 CTest 均为 **7/7** 通过。完整标准库目标、根切换和重扫一致性检查随 Release 全量目标通过。
+
+## 11. 2026-12-23 CppParsingOptions 配置统一验收
+
+本次将解析语言、GCC/Clang 家族、C 标准和 C++ 标准统一为 Preprocessor 持有的 `CppParsingOptions`，并迁移既有标准查询。工具链、输入和运行方法与第 10 节相同；三个独立 Release 进程直接运行，设置 `LC_ALL=C`，无详细 profile 插桩和并发构建。
+
+| 次数 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整解析 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 320 | 108 | 306 | 88 | 609 | 1038 |
+| 2 | 336 | 108 | 301 | 88 | 599 | 1044 |
+| 3 | 327 | 107 | 308 | 85 | 604 | 1040 |
+| **中位数** | **327** | **108** | **306** | **88** | **604** | **1040** |
+
+单位均为 ms。三次 Statement 数量均为 **61366**，与第 10 节一致，接口重构未改变本场景解析结果。完整解析中位数比第 10 节的 999 ms 高 41 ms（约 4.1%），预处理、tokenize、声明解析和 Statement 构建中位数分别变化 +14、+4、+15、+8 ms；两个工作区不是同进程严格 A/B，不能把这些波动全部归因于配置快照成本。
+
+配置专项覆盖默认 C++17、C/C++ 标准隔离、C 版本宏后缀、Clang 探测、reset 保留语言和 C++23 指令行为。Release 与 Debug 全量 CTest 均为 **7/7** 通过，完整标准库目标随 Release 通过。
+
+## 12. CppParsingOptions 相邻提交交替 A/B
+
+为核对第 11 节单批测量约 4.1% 的差异，使用当前提交 `b0f20b8a` 与父提交 `3149cc38` 建立两个独立 Release 构建。两者使用相同 Qt、GCC 15.3 + libstdc++、C++17 和测试输入；先各预热一次，再交替执行 9 轮，奇数轮当前提交先运行，偶数轮父提交先运行。预热不计入结果，所有轮次均通过，Statement 均为 **61366**。
+
+| 轮次 | 父提交完整 Parse（ms） | 当前提交完整 Parse（ms） |
+| --- | ---: | ---: |
+| 1 | 1010 | 981 |
+| 2 | 978 | 986 |
+| 3 | 983 | 968 |
+| 4 | 974 | 983 |
+| 5 | 1015 | 980 |
+| 6 | 974 | 1026 |
+| 7 | 1020 | 992 |
+| 8 | 994 | 984 |
+| 9 | 983 | 985 |
+| **中位数** | **983** | **984** |
+
+阶段中位数如下，单位均为 ms：
+
+| 构建 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整解析 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 父提交 | 311 | 101 | 278 | 79 | 568 | 983 |
+| 当前提交 | 311 | 100 | 282 | 79 | 570 | 984 |
+
+当前提交第 6 轮 tokenize 为 144 ms、完整解析为 1026 ms，是该轮离群值；中位数不受单轮离群值支配。当前与父提交完整解析中位数只差 **1 ms（约 0.1%）**，阶段差异也处于本轮波动范围内。第 11 节的 4.1% 差异在相邻提交交替测量中未复现，因此没有证据表明统一配置快照造成可辨识的 Parse 性能回退，不据此增加额外优化或缓存。
+
+## 13. 2026-12-23 C/C++ typedef 身份与 Rename 验收
+
+本次实现 C/C++ typedef 身份、多 declarator、匿名 derivations、elaborated 查找和 Rename。GCC 15.3 + libstdc++、C++17、Qt 5 Release，三个独立进程直接运行，设置 `LC_ALL=C`，无详细插桩和并发构建。
+
+首版实现为识别同名 using 重新声明，对每条 using alias 都执行完整目标类型解析，导致 Statement 构建达到 170–173 ms、完整 Parse 为 1122/1146/1136 ms。随后先使用声明文本排除目标名不同的 alias，只对可能同名的少数情况执行解析，不改变其它语义。
+
+| 次数 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整解析 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 302 | 107 | 305 | 95 | 610 | 1020 |
+| 2 | 306 | 108 | 291 | 91 | 595 | 1011 |
+| 3 | 309 | 107 | 282 | 92 | 591 | 1008 |
+| **中位数** | **306** | **108** | **291** | **92** | **595** | **1011** |
+
+单位均为 ms。按目标名预筛后，Statement 构建中位数从首版约 172 ms 降至 92 ms，完整 Parse 从首版约 1136 ms 降至 1011 ms。与第 12 节配置统一后的 984 ms 相比高 27 ms（约 2.7%）；这不是同进程严格 A/B，且本次包含此前未解析的独立 typedef 和新的身份处理，不把全部差值解释为单一指令成本。
+
+三次 Statement 数量均为 **61356**，比第 12 节净少 10。该值是 C++ 同名冗余别名折叠与此前遗漏的独立 typedef 恢复解析共同形成的净变化，不声称恰好只删除 10 项。完整标准库公开接口、根切换和重扫一致性测试通过。
+
+专项覆盖 `Node, *PNode`、独立前置 typedef、C/C++ 普通与 elaborated 查找、const 前后位置、匿名 struct/union/enum 指针与数组、多 TU Rename、C tag/typedef 独立 Rename 和 Undo/Redo。Release 与 Debug 全量 CTest 均为 **7/7** 通过。
+
+## 14. using alias RHS 构建期解析移除
+
+第 13 节虽通过目标名预筛消除了普遍性能开销，但同名 elaborated using 仍调用完整 Resolver。该操作并非语义所需：`using Node = struct Node` 直接生成 declaration-only Class candidate 并复用 `mergeDeclaration()`；无前置 Class 时同样创建 incomplete Class。普通 typedef/using alias 只保存目标 TypeInfo，Builder 不查找或解析 RHS。
+
+新增测试覆盖无前置 `using Standalone = struct Standalone` 后与后续定义合并，以及 `using UnknownAlias = MissingType` 不依赖目标存在。语法资源同步覆盖无前置 elaborated using。
+
+最终三个独立 Release 进程结果如下，工具链和输入不变，设置 `LC_ALL=C`，无并发构建：
+
+| 次数 | Preprocess | Tokenize | Parse declarations | Build statements | Declaration 合计 | 完整解析 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 309 | 112 | 293 | 83 | 585 | 1009 |
+| 2 | 314 | 115 | 293 | 86 | 585 | 1016 |
+| 3 | 319 | 115 | 286 | 87 | 588 | 1024 |
+| **中位数** | **314** | **115** | **293** | **86** | **585** | **1016** |
+
+单位均为 ms，Statement 三次均为 **61356**。Statement 构建中位数由第 13 节的 92 ms 降至 86 ms；完整 Parse 与第 13 节的 1011 ms 相差 5 ms，属于本轮波动。首版约 172 ms 的构建成本已不再存在，且实现不依赖 RHS 查找或实例化。
+
+## 15. 2026-12-28 C++17 结构化绑定与基础 CTAD 验收
+
+工具链：GCC 15.3.0（`D:/MinGW`）+ libstdc++、C++17、Qt 5 Release，入口 `test_standard_library_parse_baseline`（Tokenize 已并入 Preprocess 故为 0）。CTAD 验收用相邻两个已编译 exe（基线为 CTAD 前的 `master` 合并 `b41aea39`）同目录交错各跑 8 轮，去前 2 轮取后 6 轮中位数，无并发构建；设置 `LC_ALL=C`，无详细插桩。
+
+| 指标 | CTAD 前基线 | CTAD 实现 | 差值 |
+| --- | ---: | ---: | ---: |
+| Preprocess (ms) | 219.50 | 216.50 | −3.00 |
+| Parse declarations (ms) | 96.31 | 97.43 | +1.12 |
+| Build statements (ms) | 133.98 | 135.50 | +1.52 |
+| 完整 Parse completeParseMs (ms) | 463.50（范围 456–491） | 464.00（范围 456–477） | +0.50 |
+
+完整 Parse 中位数差 **0.5 ms（约 0.1%）**，处于波动范围内；两侧 Statement 数均为 **61,277**（CTAD 不为标准库产生额外 Statement）。为消除普通非模板初始化变量的无效 `findStatement` 查找，CTAD 入口先用首 token 为 `{`/`(` 做零分配预筛；预筛前初版 Build statements 曾达约 140 ms 中位数，预筛后回落到约 135 ms。
+
+测试覆盖 `test_cpp17_ctad`（自定义类模板隐式/显式 guide、`{}`/`()` 初始化、成员类型求值、guide 修改后文件失效重解析替换、未绑定模板形参拒绝回退）与 `test_standard_library_ctad`（真实 libstdc++ `std::pair` 推出 `<int,double>`，tuple/vector/array 的参数包/initializer_list/包大小常量形式回退裸类名且不泄漏未绑定形参）。
+
+## 16. 2026-12-29 作用域列级查询与重命名修复验收
+
+工具链：GCC 15.3.0（`E:/workspaces/contributes/mingw/mingw64-15.3`）+ libstdc++、C++17、Qt 5.15 Release，入口 `test_standard_library_parse_baseline`（Tokenize 已并入 Preprocess 故为 0），设置 `LC_ALL=C` 前台无并发单独运行 5 次取中位数。
+
+| 指标 | 5 次原始值 | 中位数 | 参考前次（第 15 节） |
+| --- | --- | ---: | ---: |
+| Preprocess (ms) | 195, 198, 201, 195, 200 | 198 | 216.50 |
+| Tokenize (ms) | 0, 0, 0, 0, 0 | 0 | 0 |
+| Parse declarations (ms) | 89.21, 91.24, 90.56, 96.87, 92.34 | 91.24 | 97.43 |
+| Build statements (ms) | 128.63, 130.65, 131.23, 140.32, 131.21 | 131.21 | 135.50 |
+| 完整 Parse completeParseMs (ms) | 428, 436, 440, 448, 440 | 440（区间 428–448） | 464.00（区间 456–477） |
+
+完整 Parse 与最近基线（第 15 节 464 ms、statement-hierarchy 记录 432–439 ms）相比处于既有波动区间，无回退。`STDLIB_TEST_STATEMENTS` 为 **62,441**（较 61,231/61,277 增加约 1.2k），来源是 `else {` 现在建立独立 `DeclarationKind::Block` 与作用域（此前 `else` 块未单独成 Block）以及独立 `{}` 块不再被前一条变量声明吞并而正常登记 Block，属于补齐原本缺失的作用域节点而非新增符号；测试内断言全部通过。

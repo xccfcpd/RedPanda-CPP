@@ -15,6 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "parserutils.h"
+#include "preprocessedtoken.h"
 
 #include <QDir>
 #include <QFile>
@@ -23,12 +24,12 @@
 #include <QGlobalStatic>
 #include "../systemconsts.h"
 #include <qt_utils/utils.h>
+#include <qsynedit/cppidentifier.h>
 
 QStringList cppDirectives;
 QStringList javadocTags;
-QMap<QString,KeywordType> CppKeywords;
 #ifdef ENABLE_SDCC
-QMap<QString,KeywordType> SDCCKeywords;
+QSet<QString> SDCCKeywords;
 QSet<QString> SDCCTypeKeywords;
 #endif
 QSet<QString> CppControlKeyWords;
@@ -62,136 +63,30 @@ void initializeParserGlobals()
     CppSourceExts->insert("cxx");
     CppSourceExts->insert("c++");
     CppSourceExts->insert("cp");
-    // skip itself
-    CppKeywords.insert("and",KeywordType::SkipItself);
-    CppKeywords.insert("and_eq",KeywordType::SkipItself);
-    CppKeywords.insert("bitand",KeywordType::SkipItself);
-    CppKeywords.insert("bitor",KeywordType::SkipItself);
-    CppKeywords.insert("break",KeywordType::SkipItself);
-    CppKeywords.insert("compl",KeywordType::SkipItself);
-    CppKeywords.insert("constexpr",KeywordType::SkipItself);
-    CppKeywords.insert("const_cast",KeywordType::SkipItself);
-    CppKeywords.insert("continue",KeywordType::SkipItself);
-    CppKeywords.insert("dynamic_cast",KeywordType::SkipItself);
-    CppKeywords.insert("else",KeywordType::SkipItself);
-    CppKeywords.insert("explicit",KeywordType::SkipItself);
-    CppKeywords.insert("export",KeywordType::SkipItself);
-    CppKeywords.insert("false",KeywordType::SkipItself);
-    CppKeywords.insert("__extension__",KeywordType::SkipItself);
-
-    //CppKeywords.insert("for",SkipType::skItself);
-    CppKeywords.insert("mutable",KeywordType::SkipItself);
-    CppKeywords.insert("noexcept",KeywordType::SkipItself);
-    CppKeywords.insert("not",KeywordType::SkipItself);
-    CppKeywords.insert("not_eq",KeywordType::SkipItself);
-    CppKeywords.insert("nullptr",KeywordType::SkipItself);
-    CppKeywords.insert("or",KeywordType::SkipItself);
-    CppKeywords.insert("or_eq",KeywordType::SkipItself);
-    CppKeywords.insert("register",KeywordType::SkipItself);
-    CppKeywords.insert("reinterpret_cast",KeywordType::SkipItself);
-    CppKeywords.insert("static_cast",KeywordType::SkipItself);
-    CppKeywords.insert("template",KeywordType::SkipItself);
-    //CppKeywords.insert("this",SkipType::skItself);
-    CppKeywords.insert("thread_local",KeywordType::SkipItself);
-    CppKeywords.insert("true",KeywordType::SkipItself);
-    CppKeywords.insert("typename",KeywordType::SkipItself);
-    CppKeywords.insert("virtual",KeywordType::SkipItself);
-    CppKeywords.insert("volatile",KeywordType::SkipItself);
-    CppKeywords.insert("xor",KeywordType::SkipItself);
-    CppKeywords.insert("xor_eq",KeywordType::SkipItself);
-
-
-    //CppKeywords.insert("catch",SkipType::skItself);
-    CppKeywords.insert("do",KeywordType::SkipItself);
-    CppKeywords.insert("try",KeywordType::SkipItself);
-
-    // Skip to ;
-    CppKeywords.insert("delete",KeywordType::SkipNextSemicolon);
-    CppKeywords.insert("delete[]",KeywordType::SkipNextSemicolon);
-    CppKeywords.insert("goto",KeywordType::SkipNextSemicolon);
-    CppKeywords.insert("new",KeywordType::SkipNextSemicolon);
-    CppKeywords.insert("return",KeywordType::SkipNextSemicolon);
-    CppKeywords.insert("throw",KeywordType::SkipNextSemicolon);
-  //  CppKeywords.insert("using",SkipType::skToSemicolon); //won't use it
-
-    // Skip to :
-    CppKeywords.insert("case",KeywordType::SkipNextColon);
-    CppKeywords.insert("default",KeywordType::SkipNextColon);
-
-    // Skip to )
-    CppKeywords.insert("__attribute__",KeywordType::SkipNextParenthesis);
-    CppKeywords.insert("__attribute",KeywordType::SkipNextParenthesis);
-    CppKeywords.insert("alignas",KeywordType::SkipNextParenthesis);  // not right
-    CppKeywords.insert("alignof",KeywordType::SkipNextParenthesis);  // not right
-    CppKeywords.insert("if",KeywordType::If);
-    CppKeywords.insert("sizeof",KeywordType::SkipNextParenthesis);
-    CppKeywords.insert("switch",KeywordType::SkipNextParenthesis);
-    CppKeywords.insert("typeid",KeywordType::SkipNextParenthesis);
-    CppKeywords.insert("while",KeywordType::SkipNextParenthesis);
-    CppKeywords.insert("static_assert",KeywordType::SkipNextParenthesis);
-    CppKeywords.insert("_Pragma",KeywordType::SkipNextParenthesis);
-
-    // Skip to }
-    CppKeywords.insert("asm",KeywordType::SkipNextParenthesis);
-    CppKeywords.insert("__asm",KeywordType::SkipNextParenthesis);
-    // Skip to {
-
-    CppKeywords.insert("requires",KeywordType::Requires);
-    CppKeywords.insert("concept",KeywordType::Concept);
-
-    // wont handle
-
-    //Not supported yet
-    CppKeywords.insert("atomic_cancel",KeywordType::None);
-    CppKeywords.insert("atomic_commit",KeywordType::None);
-    CppKeywords.insert("atomic_noexcept",KeywordType::None);
-    CppKeywords.insert("consteval",KeywordType::None);
-    CppKeywords.insert("constinit",KeywordType::None);
-    CppKeywords.insert("co_await",KeywordType::None);
-    CppKeywords.insert("co_return",KeywordType::None);
-    CppKeywords.insert("co_yield",KeywordType::None);
-    CppKeywords.insert("reflexpr",KeywordType::None);
-    // its a type
-    CppKeywords.insert("auto",KeywordType::None);
-    CppKeywords.insert("bool",KeywordType::None);
-    CppKeywords.insert("char",KeywordType::None);
-    CppKeywords.insert("char8_t",KeywordType::None);
-    CppKeywords.insert("char16_t",KeywordType::None);
-    CppKeywords.insert("char32_t",KeywordType::None);
-    CppKeywords.insert("double",KeywordType::None);
-    CppKeywords.insert("_Complex",KeywordType::None);
-    CppKeywords.insert("float",KeywordType::None);
-    CppKeywords.insert("int",KeywordType::None);
-    CppKeywords.insert("long",KeywordType::None);
-    CppKeywords.insert("short",KeywordType::None);
-    CppKeywords.insert("signed",KeywordType::None);
-    CppKeywords.insert("unsigned",KeywordType::None);
-    CppKeywords.insert("void",KeywordType::None);
-    CppKeywords.insert("wchar_t",KeywordType::None);
 
 #ifdef ENABLE_SDCC
-    SDCCKeywords.insert("__sfr",KeywordType::None);
-    SDCCKeywords.insert("__sfr16",KeywordType::None);
-    SDCCKeywords.insert("__sfr32",KeywordType::None);
-    SDCCKeywords.insert("__sbit",KeywordType::None);
-    SDCCKeywords.insert("__bit",KeywordType::None);
-    SDCCKeywords.insert("__data",KeywordType::SkipItself);
-    SDCCKeywords.insert("__near",KeywordType::SkipItself);
-    SDCCKeywords.insert("__xdata",KeywordType::SkipItself);
-    SDCCKeywords.insert("__far",KeywordType::SkipItself);
-    SDCCKeywords.insert("__idata",KeywordType::SkipItself);
-    SDCCKeywords.insert("__pdata",KeywordType::SkipItself);
-    SDCCKeywords.insert("__code",KeywordType::SkipItself);
-    SDCCKeywords.insert("__banked",KeywordType::SkipItself);
-    SDCCKeywords.insert("__at",KeywordType::SkipNextParenthesis);
-    SDCCKeywords.insert("__reentrant",KeywordType::SkipItself);
-    SDCCKeywords.insert("__interrupt",KeywordType::SkipItself);
-    SDCCKeywords.insert("__using",KeywordType::SkipItself);
-    SDCCKeywords.insert("__critical",KeywordType::SkipItself);
-    SDCCKeywords.insert("__trap",KeywordType::SkipItself);
-    SDCCKeywords.insert("__asm",KeywordType::SkipItself);
-    SDCCKeywords.insert("__endasm",KeywordType::SkipItself);
-    SDCCKeywords.insert("__naked",KeywordType::SkipItself);
+    SDCCKeywords.insert("__sfr");
+    SDCCKeywords.insert("__sfr16");
+    SDCCKeywords.insert("__sfr32");
+    SDCCKeywords.insert("__sbit");
+    SDCCKeywords.insert("__bit");
+    SDCCKeywords.insert("__data");
+    SDCCKeywords.insert("__near");
+    SDCCKeywords.insert("__xdata");
+    SDCCKeywords.insert("__far");
+    SDCCKeywords.insert("__idata");
+    SDCCKeywords.insert("__pdata");
+    SDCCKeywords.insert("__code");
+    SDCCKeywords.insert("__banked");
+    SDCCKeywords.insert("__at");
+    SDCCKeywords.insert("__reentrant");
+    SDCCKeywords.insert("__interrupt");
+    SDCCKeywords.insert("__using");
+    SDCCKeywords.insert("__critical");
+    SDCCKeywords.insert("__trap");
+    SDCCKeywords.insert("__asm");
+    SDCCKeywords.insert("__endasm");
+    SDCCKeywords.insert("__naked");
 
     SDCCTypeKeywords.insert("__sfr");
     SDCCTypeKeywords.insert("__sfr16");
@@ -220,34 +115,14 @@ void initializeParserGlobals()
     CppTypeKeywords.insert("unsigned");
 
     // it's part of type info
-    CppKeywords.insert("const",KeywordType::None);
-    CppKeywords.insert("extern",KeywordType::Extern);
-    CppKeywords.insert("static",KeywordType::None);
 
-    CppKeywords.insert("operator",KeywordType::Operator);
 
     //struct/class/union
-    CppKeywords.insert("class",KeywordType::Struct);
-    CppKeywords.insert("struct",KeywordType::Struct);
-    CppKeywords.insert("union",KeywordType::Struct);
 
 
-    CppKeywords.insert("for",KeywordType::For);
-    CppKeywords.insert("catch",KeywordType::Catch);
-    CppKeywords.insert("private",KeywordType::Private);
-    CppKeywords.insert("public",KeywordType::Public);
-    CppKeywords.insert("enum",KeywordType::Enum);
-    CppKeywords.insert("namespace",KeywordType::Namespace);
-    CppKeywords.insert("inline",KeywordType::Inline);
-    CppKeywords.insert("typedef",KeywordType::Typedef);
-    CppKeywords.insert("using",KeywordType::Using);
-    CppKeywords.insert("protected",KeywordType::Protected);
-    CppKeywords.insert("friend",KeywordType::Friend);
-    CppKeywords.insert("decltype",KeywordType::DeclType); // not right
 
 
     // nullptr is value
-    CppKeywords.insert("nullptr",KeywordType::None);
 
     //C Keywords
     CKeywords.insert("auto");
@@ -435,12 +310,12 @@ QStringList splitQualifiedName(const QString &name)
     bool escaped = false;
 
     auto isNameChar = [](QChar ch) {
-        return ch == '_' || ch.isLetterOrNumber();
+        return isCppIdPartChar(ch);
     };
     auto finishPart = [&](int end) {
-        QString part = name.mid(partStart, end - partStart).trimmed();
+        const QStringView part = QStringView(name).mid(partStart, end - partStart).trimmed();
         if (!part.isEmpty())
-            result.append(part);
+            result.append(part.toString());
     };
 
     for (int i = 0; i < name.length(); ++i) {
@@ -548,11 +423,13 @@ QString getLocalHeaderFilename(const QString &relativeTo, const QString &fileNam
     return "";
 }
 
-QString getSystemHeaderFilename(const QString &fileName, const QStringList& includePaths)
+QString getSystemHeaderFilename(const QString &fileName, const QStringList& includePaths,
+                               int fromIndex)
 {
 
-    // Search compiler include directories
-    for (const QString& path:includePaths) {
+    // Search compiler include directories starting at fromIndex (used by #include_next).
+    for (int i = fromIndex; i < includePaths.size(); ++i) {
+        const QString &path = includePaths.at(i);
         QDir dir(path);
         if (dir.exists(fileName)) {
             return cleanPath(dir.absoluteFilePath(fileName));
@@ -577,15 +454,14 @@ bool isSystemHeaderFile(const QString &fileName, const QSet<QString> &includePat
     isFullName = fileName.startsWith("/");
 #endif
     if (isFullName) {
-        QFileInfo info(fileName);
-        // If it's a full file name, check if its directory is an include path
-        if (info.exists()) { // full file name
-            QDir dir = info.dir();
-            QString absPath = dir.absolutePath();
-            foreach (const QString& incPath, includePaths) {
-                if (absPath.startsWith(incPath, PATH_SENSITIVITY))
-                    return true;
-            }
+        // Pure lexical directory membership check with path separator boundaries.
+        const QString dirPath = QFileInfo(fileName).absolutePath();
+        for (const QString &incPath : includePaths) {
+            const QString prefix = incPath.endsWith(QLatin1Char('/'))
+                    ? incPath : incPath + QLatin1Char('/');
+            if (dirPath == incPath
+                    || dirPath.startsWith(prefix, PATH_SENSITIVITY))
+                return true;
         }
     } else {
         //check if it's in the include dir
@@ -600,7 +476,8 @@ bool isSystemHeaderFile(const QString &fileName, const QSet<QString> &includePat
 
 bool isCppKeyword(const QString &word)
 {
-    return CppKeywords.contains(word);
+    const CppKeyword kw = lookupCppKeyword(hashIdentifierText(word), word);
+    return kw != CppKeyword::None && kw <= CppKeyword::PragmaKeyword;
 }
 
 bool isHFile(const QString& filename)
@@ -634,19 +511,6 @@ MemberOperatorType getOperatorType(const QString &phrase, int index)
     if ((phrase[index] == ':') && (phrase[index+1] == ':'))
         return MemberOperatorType::DColon;
     return MemberOperatorType::Other;
-}
-
-bool isScopeTypeKind(StatementKind kind)
-{
-    switch(kind) {
-    case StatementKind::Class:
-    case StatementKind::Namespace:
-    case StatementKind::EnumType:
-    case StatementKind::EnumClassType:
-        return true;
-    default:
-        return false;
-    }
 }
 
 EvalStatement::EvalStatement(
@@ -775,30 +639,15 @@ bool isCppControlKeyword(const QString &word)
 //    qDebug()<<"statement deleted:"<<counter<<fullName<<kind<<extractFileName(fileName)<<line;
 //}
 
-bool isTypeKind(StatementKind kind)
-{
-    switch(kind) {
-    case StatementKind::Class:
-    case StatementKind::Namespace:
-    case StatementKind::EnumType:
-    case StatementKind::EnumClassType:
-    case StatementKind::Typedef:
-    case StatementKind::Preprocessor:
-        return true;
-    default:
-        return false;
-    }
-}
-
-bool ParsedFileInfo::isLineVisible(int line) const
+bool ParsedFileInfo::isLineInActiveBranch(int line) const
 {
     int lastI=-1;
-    for(auto it=mBranches.begin();it!=mBranches.end();++it) {
+    for(auto it=mBranchActiveByLine.begin();it!=mBranchActiveByLine.end();++it) {
         int i = it.key();
         if (line<i)
             break;
         else
             lastI = i;
     }
-    return lastI<0?true:mBranches[lastI];
+    return lastI<0?true:mBranchActiveByLine[lastI];
 }

@@ -34,9 +34,9 @@ PStatement CppParserComponentTestCase::findStatement(const StatementMap &stateme
 bool CppParserComponentTestCase::parseDeclarationText(const QString &text, DeclarationInfo &result,
                                             int cppVersion)
 {
-    CppTokenizer tokenizer;
-    tokenizer.tokenize(text.split('\n'));
-    CppTokenCursor cursor(tokenizer);
+    mTokenizer.tokenize(text.split('\n'));
+    QVector<PreprocessedToken> tokenViews = toTokenList(mTokenizer.tokens());
+    TokenCursor cursor(tokenViews);
     CppDeclarationParser parser(cursor, {CppCompilerType::GCC, cppVersion});
     return parser.parseDeclaration(result);
 }
@@ -44,9 +44,9 @@ bool CppParserComponentTestCase::parseDeclarationText(const QString &text, Decla
 bool CppParserComponentTestCase::parseSyntaxText(const QString &text, QVector<DeclarationInfo> &result,
                                        int cppVersion)
 {
-    CppTokenizer tokenizer;
-    tokenizer.tokenize(text.split('\n'));
-    CppTokenCursor cursor(tokenizer);
+    mTokenizer.tokenize(text.split('\n'));
+    QVector<PreprocessedToken> tokenViews = toTokenList(mTokenizer.tokens());
+    TokenCursor cursor(tokenViews);
     CppSyntaxParser parser(cursor, {CppCompilerType::GCC, cppVersion});
     while (!cursor.atEnd()) {
         if (cursor.current().kind == CppTokenizer::TokenKind::Preprocessor
@@ -59,7 +59,7 @@ bool CppParserComponentTestCase::parseSyntaxText(const QString &text, QVector<De
         if (!parser.parseDeclaration(declaration))
             return false;
         result.append(declaration);
-        if (cursor.currentText() == "{") {
+        if (cursor.currentText() == QLatin1String("{")) {
             cursor.skipToMatch();
             if (!cursor.atEnd())
                 cursor.advance();

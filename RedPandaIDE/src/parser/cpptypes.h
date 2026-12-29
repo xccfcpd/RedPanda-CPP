@@ -40,9 +40,52 @@ inline constexpr int Cpp20 = 202002;
 inline constexpr int Cpp23 = 202302;
 }
 
-struct CppEvaluationOptions {
+namespace CVersion {
+inline constexpr int Unknown = 0;
+inline constexpr int C99 = 199901;
+inline constexpr int C11 = 201112;
+inline constexpr int C17 = 201710;
+inline constexpr int C23 = 202311;
+}
+
+enum class ParserLanguage {
+    None,
+    C,
+    CPlusPlus,
+#ifdef ENABLE_SDCC
+    SDCC,
+#endif
+};
+
+struct CppParsingOptions {
     CppCompilerType compilerType = CppCompilerType::GCC;
     int cppVersion = CppVersion::Cpp17;
+    ParserLanguage language = ParserLanguage::CPlusPlus;
+    int cVersion = CVersion::Unknown;
+
+    bool isC() const
+    {
+        return language == ParserLanguage::C
+#ifdef ENABLE_SDCC
+                || language == ParserLanguage::SDCC
+#endif
+                ;
+    }
+
+    bool isCPlusPlus() const
+    {
+        return language == ParserLanguage::CPlusPlus;
+    }
+
+    bool supportsCStandard(int minimum) const
+    {
+        return isC() && cVersion >= minimum;
+    }
+
+    bool supportsCppStandard(int minimum) const
+    {
+        return isCPlusPlus() && cppVersion >= minimum;
+    }
 };
 
 enum class ExpressionEvaluationMode {
@@ -52,14 +95,14 @@ enum class ExpressionEvaluationMode {
 
 struct SourcePosition {
     int line = -1;
-    int ch = -1;
+    int column = -1;
 
-    bool isValid() const { return line >= 0 && ch >= 0; }
+    bool isValid() const { return line >= 0 && column >= 0; }
     bool operator==(const SourcePosition &other) const {
-        return line == other.line && ch == other.ch;
+        return line == other.line && column == other.column;
     }
     bool operator<(const SourcePosition &other) const {
-        return line < other.line || (line == other.line && ch < other.ch);
+        return line < other.line || (line == other.line && column < other.column);
     }
     bool operator<=(const SourcePosition &other) const {
         return *this < other || *this == other;
@@ -179,6 +222,33 @@ struct TypeInfo {
     QString toString() const;
 };
 
+// Returns the index of the Function derivation for a function pointer/function reference
+// type (derivations are ordered outermost-first), or -1 if not callable as a function type.
+inline int functionCallDerivationIndex(const TypeInfo &type)
+{
+    if (type.derivations.isEmpty())
+        return -1;
+    int i = 0;
+    if (type.derivations.first().kind == TypeDerivationKind::LvalueReference
+            || type.derivations.first().kind == TypeDerivationKind::RvalueReference) {
+        while (i < type.derivations.size()
+               && (type.derivations[i].kind == TypeDerivationKind::LvalueReference
+                   || type.derivations[i].kind == TypeDerivationKind::RvalueReference)) {
+            ++i;
+        }
+    }
+    if (i + 1 < type.derivations.size()
+            && type.derivations[i].kind == TypeDerivationKind::Pointer
+            && type.derivations[i + 1].kind == TypeDerivationKind::Function) {
+        return i + 1;
+    }
+    if (i < type.derivations.size()
+            && type.derivations[i].kind == TypeDerivationKind::Function) {
+        return i;
+    }
+    return -1;
+}
+
 enum class ArithmeticCategory {
     None,
     Integral,
@@ -197,6 +267,13 @@ enum class DeclaratorDefinitionKind {
     Deleted
 };
 
+struct TokenRange {
+    int start = -1;
+    int end = -1;
+
+    bool isValid() const { return start >= 0 && end >= start; }
+};
+
 struct DeclaratorInfo {
     QString name;
     QString qualifier;
@@ -205,8 +282,9 @@ struct DeclaratorInfo {
     SourcePosition position;
     SourcePosition namePosition;
     QVector<TypeDerivation> derivations;
+    bool pureVirtual = false;
     QString initializerText;
-    QString initializerEvaluationText;
+    TokenRange initializerTokens;
     SourcePosition initializerPosition;
     QVector<std::shared_ptr<LambdaInfo>> lambdas;
     DeclaratorDefinitionKind definitionKind = DeclaratorDefinitionKind::None;
@@ -287,6 +365,14 @@ enum class ClassKey {
     Union
 };
 
+enum class ElaboratedTypeKind {
+    None,
+    Class,
+    Struct,
+    Union,
+    Enum
+};
+
 enum class DeclarationAccessibility {
     Default,
     Public,
@@ -303,6 +389,7 @@ struct EnumeratorInfo {
 struct DeclarationInfo {
     QString fileName;
     SourceRange range;
+    SourcePosition typeStart;
     SourceRange bodyRange;
     DeclSpecifierInfo specifiers;
     QVector<DeclaratorInfo> declarators;
@@ -315,7 +402,7 @@ struct DeclarationInfo {
     DeclarationAccessibility accessibility = DeclarationAccessibility::Default;
     bool structuredBinding = false;
     bool enumScoped = false;
-    QString rangeExpression;
+    TokenRange rangeExpressionTokens;
     SourcePosition rangeExpressionPosition;
     QStringList baseClasses;
     QVector<EnumeratorInfo> enumerators;

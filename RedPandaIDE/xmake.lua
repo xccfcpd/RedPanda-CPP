@@ -126,11 +126,15 @@ target("RedPandaIDE")
         "src/debugger/gdbmiresultparser.cpp",
         -- parser
         "src/parser/cpppreprocessor.cpp",
-        "src/parser/pptoken.cpp",
-        "src/parser/ppexpander.cpp",
         "src/parser/cpptokenizer.cpp",
         "src/parser/cpptokencursor.cpp",
         "src/parser/cpptypes.cpp",
+        "src/parser/tokentextarena.cpp",
+        "src/parser/preprocessedtoken.cpp",
+        "src/parser/sourcetokencursor.cpp",
+        "src/parser/macroengine.cpp",
+        "src/parser/conditionevaluator.cpp",
+        "src/parser/directiveengine.cpp",
         "src/parser/cppdeclarationparser.cpp",
         "src/parser/cppsyntaxparser.cpp",
         "src/parser/cppstatementbuilder.cpp",
@@ -145,8 +149,6 @@ target("RedPandaIDE")
         -- search
         "src/search/filesearchengine.cpp",
         "src/search/searchresultreplacer.cpp",
-        -- refactor
-        "src/refactor/cpprefactor.cpp",
         -- problems
         "src/problems/freeprojectsetformat.cpp",
         "src/problems/problemcasevalidator.cpp",
@@ -154,7 +156,6 @@ target("RedPandaIDE")
         "src/settings/basesettings.cpp",
         "src/settings/codecompletionsettings.cpp",
         "src/settings/codeformattersettings.cpp",
-        "src/settings/compilersetsettings.cpp",
         "src/settings/compilesettings.cpp",
         "src/settings/debuggersettings.cpp",
         "src/settings/dirsettings.cpp",
@@ -214,6 +215,10 @@ target("RedPandaIDE")
         "src/reformatter/astyleformatter",
         "src/reformatter/basereformatter",
         "src/reformatter/clangformatreformatter",
+        -- refactor
+        "src/refactor/cpprefactor",
+        -- settings
+        "src/settings/compilersetsettings",
         -- settings dialog
         "src/settingsdialog/settingswidget",
         -- widgets
@@ -326,7 +331,6 @@ target("RedPandaIDE")
             "src/addon/luaapi.cpp",
             "src/addon/luaexecutor.cpp",
             "src/addon/luaruntime.cpp")
-        add_links("lua")
     end
 
     if has_config("sdcc") then

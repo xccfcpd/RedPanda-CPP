@@ -10,6 +10,7 @@ private slots:
     void init() { init_parser(); }
     void test_shared_boundary_statement_invalidation();
     void test_shared_boundary_statement_invalidation_only();
+    void test_include_return_preserves_boundary_ancestor();
     void test_invalidation_preserves_earlier_boundary_record();
     void test_removed_boundary_include_invalidates_prefix_dependent_record();
     void test_repeated_template_include_preserves_each_context();
@@ -38,6 +39,10 @@ private slots:
     void test_parse_restores_project_header_macro_context();
     void test_project_header_switch_does_not_duplicate_statements();
     void test_close_root_invalidates_its_old_include_closure();
+    void test_member_parse_file_blocking_waits_for_busy_parser();
+    void test_member_parse_file_blocking_with_queued_nonblocking();
+    void test_static_parse_file_blocking_does_not_drop_to_pending();
+    void test_parse_file_blocking_priority_over_new_nonblocking();
 };
 
 

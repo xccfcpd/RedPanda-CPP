@@ -566,7 +566,7 @@ void TestQSyneditDisplay::test_comment_fold_navigation()
     mEdit->loadContent({"/* comment", " * text", " */", "int value;"});
     QVERIFY(mEdit->collapse(0, 2));
     int lineLength = mEdit->lineText(0).length();
-    CharPos virtualEnd{lineLength + QString("...*/").length(), 0};
+    CharPos virtualEnd{lineLength + (int)QString("...*/").length(), 0};
     mEdit->setCaretPos(CharPos{lineLength, 0});
     QTest::keyClick(mEdit.get(), Qt::Key_Right);
     QCOMPARE(mEdit->caretPos(), virtualEnd);
@@ -609,7 +609,7 @@ void TestQSyneditDisplay::test_comment_fold_edit_rules()
     QTest::keyClick(mEdit.get(), Qt::Key_Backspace);
     QVERIFY(mEdit->isCollapsed(0, 2));
 
-    mEdit->setCaretPos(CharPos{mEdit->lineText(2).length(), 2});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(2).length(), 2});
     QTest::keyClick(mEdit.get(), Qt::Key_X);
     QCOMPARE(mEdit->lineText(2), QString(" */ tailx"));
     QVERIFY(mEdit->isCollapsed(0, 2));
@@ -617,7 +617,7 @@ void TestQSyneditDisplay::test_comment_fold_edit_rules()
     QVERIFY(mEdit->isCollapsed(0, 2));
 
     mEdit->setCaretAndSelection(CharPos{3, 2}, CharPos{3, 2},
-                                CharPos{mEdit->lineText(2).length(), 2});
+                                CharPos{(int)mEdit->lineText(2).length(), 2});
     QTest::keyClick(mEdit.get(), Qt::Key_Backspace);
     QCOMPARE(mEdit->lineText(2), QString(" */"));
     QVERIFY(!mEdit->isCollapsed(0, 2));
@@ -630,7 +630,7 @@ void TestQSyneditDisplay::test_comment_fold_edit_rules()
 
     mEdit->loadContent({"/* comment", " * text", " */", "int after;"});
     QVERIFY(mEdit->collapse(0, 2));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(1).length(), 1});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(1).length(), 1});
     QTest::keyClick(mEdit.get(), Qt::Key_X);
     QCOMPARE(mEdit->lineText(1), QString(" * textx"));
     QVERIFY(!mEdit->isCollapsed(0, 2));
@@ -643,7 +643,7 @@ void TestQSyneditDisplay::test_comment_fold_edit_rules()
 
     mEdit->loadContent({"/* comment", " * text", " */", "int after;"});
     QVERIFY(mEdit->collapse(0, 2));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(0).length(), 0});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(0).length(), 0});
     QTest::keyClick(mEdit.get(), Qt::Key_Right);
     QTest::keyClick(mEdit.get(), Qt::Key_X);
     QCOMPARE(mEdit->lineText(2), QString(" */x"));
@@ -882,7 +882,7 @@ void TestQSyneditDisplay::test_fold_virtual_close_backspace()
 {
     mEdit->loadContent(makeFoldableLines());
     QVERIFY(mEdit->collapse(0, 6));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(0).length(), 0});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(0).length(), 0});
     QTest::keyClick(mEdit.get(), Qt::Key_Right);
     QTest::keyClick(mEdit.get(), Qt::Key_Backspace);
     QCOMPARE(mEdit->lineText(6), QString());
@@ -910,7 +910,7 @@ void TestQSyneditDisplay::test_fold_edit_outside_and_suffix_transitions()
         "void f() {", "    work();", "} trailing;", "void g() {}"
     });
     QVERIFY(mEdit->collapse(0, 2));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(2).length(), 2});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(2).length(), 2});
     QTest::keyClick(mEdit.get(), Qt::Key_X);
     QCOMPARE(mEdit->lineText(2), QString("} trailing;x"));
     QVERIFY(mEdit->isCollapsed(0, 2));
@@ -923,14 +923,14 @@ void TestQSyneditDisplay::test_fold_edit_outside_and_suffix_transitions()
     QVERIFY(mEdit->isCollapsed(0, 2));
 
     mEdit->setCaretAndSelection(CharPos{1, 2}, CharPos{1, 2},
-                                CharPos{mEdit->lineText(2).length(), 2});
+                                CharPos{(int)mEdit->lineText(2).length(), 2});
     QTest::keyClick(mEdit.get(), Qt::Key_Backspace);
     QCOMPARE(mEdit->lineText(2), QString("}"));
     QVERIFY(!mEdit->isCollapsed(0, 2));
 
     mEdit->loadContent(makeFoldableLines());
     QVERIFY(mEdit->collapse(0, 6));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(0).length(), 0});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(0).length(), 0});
     QTest::keyClick(mEdit.get(), Qt::Key_Right);
     QTest::keyClick(mEdit.get(), Qt::Key_X);
     QCOMPARE(mEdit->lineText(6), QString("}x"));
@@ -938,7 +938,7 @@ void TestQSyneditDisplay::test_fold_edit_outside_and_suffix_transitions()
 
     mEdit->loadContent(makeFoldableLines());
     QVERIFY(mEdit->collapse(0, 6));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(0).length(), 0});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(0).length(), 0});
     QTest::keyClick(mEdit.get(), Qt::Key_Right);
     QTest::keyClick(mEdit.get(), Qt::Key_Return);
     QCOMPARE(mEdit->caretPos(), CharPos(0, 7));
@@ -956,7 +956,7 @@ void TestQSyneditDisplay::test_fold_edit_shared_document_views()
     other.setDocument(mEdit->document());
     QVERIFY(mEdit->collapse(0, 2));
     QVERIFY(other.collapse(3, 5));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(0).length(), 0});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(0).length(), 0});
     QTest::keyClick(mEdit.get(), Qt::Key_X);
     QVERIFY(!mEdit->isCollapsed(0, 2));
     QVERIFY(other.isCollapsed(3, 5));
@@ -969,7 +969,7 @@ void TestQSyneditDisplay::test_fold_merge_before_open_does_not_expand()
         "int before = 0;", "void f() {", "    work();", "}"
     });
     QVERIFY(mEdit->collapse(1, 3));
-    mEdit->setCaretPos(CharPos{mEdit->lineText(0).length(), 0});
+    mEdit->setCaretPos(CharPos{(int)mEdit->lineText(0).length(), 0});
     QTest::keyClick(mEdit.get(), Qt::Key_Delete);
     QCOMPARE(mEdit->lineText(0), QString("int before = 0;void f() {"));
     QVERIFY(mEdit->isCollapsed(0, 2));
@@ -1216,9 +1216,9 @@ void TestQSyneditDisplay::test_dnd_undo_restores_content_and_folds()
     QStringList originalTree = foldTree(mEdit.get());
     auto selectTail = [&] {
         int endLine = lines.count() - 1;
-        mEdit->setCaretAndSelection(CharPos{mEdit->lineText(endLine).length(), endLine},
+        mEdit->setCaretAndSelection(CharPos{(int)mEdit->lineText(endLine).length(), endLine},
                                     CharPos{4, endLine - 2},
-                                    CharPos{mEdit->lineText(endLine).length(), endLine});
+                                    CharPos{(int)mEdit->lineText(endLine).length(), endLine});
     };
     selectTail();
     QString selected = mEdit->selText();
@@ -1880,6 +1880,105 @@ void TestQSyneditDisplay::test_advance_retreat_with_fold()
 
     opts.setFlag(QSynedit::EditorOption::WordWrap, false);
     mEdit->setOptions(opts);
+}
+
+void TestQSyneditDisplay::test_fold_query_binary_lookup_matches_linear()
+{
+    auto makeBlock = [](int from, int to, bool collapsed) {
+        PCodeBlock block = std::make_shared<CodeBlock>(PCodeBlock(), from, to, CodeBlockKind::Code);
+        block->collapsed = collapsed;
+        return block;
+    };
+    auto refCheck = [](const QVector<PCodeBlock> &blocks, int line, bool wantCollapsed,
+                      bool acceptFromLine, bool acceptToLine) -> PCodeBlock {
+        foreach (const PCodeBlock &block, blocks) {
+            if (((block->fromLine < line) || ((block->fromLine <= line) && acceptFromLine)) &&
+              ((block->toLine > line) || ((block->toLine >= line) && acceptToLine))) {
+                if (block->collapsed == wantCollapsed)
+                    return block;
+            }
+        }
+        return PCodeBlock();
+    };
+
+    QVector<QVector<PCodeBlock>> syntheticLists;
+    syntheticLists.append(QVector<PCodeBlock>());
+    syntheticLists.append(QVector<PCodeBlock>{
+        makeBlock(0, 5, false), makeBlock(2, 3, true), makeBlock(2, 8, false),
+        makeBlock(5, 5, true), makeBlock(6, 20, false), makeBlock(6, 7, true)
+    });
+    unsigned seed = 12345u;
+    auto nextRand = [&]() {
+        seed = seed * 1664525u + 1013904223u;
+        return seed >> 16;
+    };
+    for (int trial = 0; trial < 20; ++trial) {
+        QVector<PCodeBlock> list;
+        for (int i = 0; i < 30; ++i) {
+            int from = static_cast<int>(nextRand() % 25);
+            int to = from + static_cast<int>(nextRand() % 12);
+            list.append(makeBlock(from, to, (nextRand() & 1u) != 0));
+        }
+        std::stable_sort(list.begin(), list.end(),
+                         [](const PCodeBlock &a, const PCodeBlock &b) { return a->fromLine < b->fromLine; });
+        syntheticLists.append(list);
+    }
+
+    for (const QVector<PCodeBlock> &list : syntheticLists) {
+        for (int line = -2; line <= 40; ++line) {
+            for (bool wc : {false, true}) {
+                for (bool af : {false, true}) {
+                    for (bool at : {false, true}) {
+                        QCOMPARE(mEdit->checkFoldRange(list, line, wc, af, at).get(),
+                                 refCheck(list, line, wc, af, at).get());
+                    }
+                }
+            }
+        }
+    }
+
+    mEdit->loadContent(QStringList{
+        "#if FOO",
+        "void outer() {",
+        "    /* multi",
+        "       line",
+        "       comment */",
+        "    if (a) { int x = 0; }",
+        "}",
+        "#endif",
+        "void sameLineA() {} void sameLineB() {}",
+        "int tail = 0;"
+    });
+    QVector<PCodeBlock> blocks = mEdit->mCodeBlocks;
+    QVERIFY(!blocks.isEmpty());
+    auto refStart = [&blocks](int line) -> PCodeBlock {
+        foreach (const PCodeBlock &block, blocks) {
+            if (block->fromLine == line)
+                return block;
+            if (block->fromLine > line)
+                break;
+        }
+        return PCodeBlock();
+    };
+    for (int line = -2; line <= mEdit->lineCount() + 2; ++line) {
+        QCOMPARE(mEdit->foldStartAtLine(line).get(), refStart(line).get());
+        for (bool wc : {false, true}) {
+            for (bool af : {false, true}) {
+                for (bool at : {false, true}) {
+                    PCodeBlock expected = refCheck(blocks, line, wc, af, at);
+                    while (expected) {
+                        PCodeBlock child = refCheck(expected->subBlocks, line, wc, af, at);
+                        if (!child)
+                            break;
+                        expected = child;
+                    }
+                    QCOMPARE(mEdit->foldAroundLineEx(line, wc, af, at).get(), expected.get());
+                }
+            }
+        }
+        QCOMPARE(mEdit->foldAroundLine(line).get(), mEdit->foldAroundLineEx(line, false, false, false).get());
+        QCOMPARE(mEdit->foldHidesLine(line).get(), mEdit->foldAroundLineEx(line, true, false, true).get());
+    }
 }
 
 void TestQSyneditDisplay::test_toppos_anchor_sync()
@@ -2571,7 +2670,7 @@ void TestQSyneditDisplay::test_public_edit_fold_rescan()
     };
 
     run("input", [&] {
-        mEdit->setCaretPos(CharPos{mEdit->lineText(2).length() - 1, 2});
+        mEdit->setCaretPos(CharPos{(int)mEdit->lineText(2).length() - 1, 2});
         mEdit->processCommand(EditCommand::Input, "{");
     });
     run("IME input", [&] {
@@ -2582,11 +2681,11 @@ void TestQSyneditDisplay::test_public_edit_fold_rescan()
         mEdit->processCommand(EditCommand::Input, "{");
     });
     run("delete previous char", [&] {
-        mEdit->setCaretPos(CharPos{mEdit->lineText(2).length(), 2});
+        mEdit->setCaretPos(CharPos{(int)mEdit->lineText(2).length(), 2});
         mEdit->processCommand(EditCommand::DeleteLastChar);
     });
     run("delete char", [&] {
-        mEdit->setCaretPos(CharPos{mEdit->lineText(2).length() - 1, 2});
+        mEdit->setCaretPos(CharPos{(int)mEdit->lineText(2).length() - 1, 2});
         mEdit->processCommand(EditCommand::DeleteChar);
     });
     run("delete word", [&] {
@@ -2620,7 +2719,7 @@ void TestQSyneditDisplay::test_public_edit_fold_rescan()
         mEdit->processCommand(EditCommand::ClearAll);
     });
     run("line break", [&] {
-        mEdit->setCaretPos(CharPos{mEdit->lineText(2).length() - 1, 2});
+        mEdit->setCaretPos(CharPos{(int)mEdit->lineText(2).length() - 1, 2});
         mEdit->processCommand(EditCommand::LineBreak);
     });
     run("line break at end", [&] {
@@ -3662,6 +3761,179 @@ void TestQSyneditDisplay::test_rainbow_indent_guides()
     QImage image(editor.viewport()->size(), QImage::Format_ARGB32);
     editor.viewport()->render(&image);
     QVERIFY(imageHasColor(image, editor.rainbowAttr1()->foreground()));
+}
+
+void TestQSyneditDisplay::test_blank_line_indent_guide_modes()
+{
+    using QSynedit::BlankLineIndentGuideMode;
+    const QColor guideColor(255, 0, 128);
+    QSynEdit editor;
+    QFont font;
+    font.setFamily(defaultMonoFont());
+    font.setStyleStrategy(QFont::NoAntialias);
+    editor.setFont(font);
+    editor.setTabSize(4);
+    EditorOptions options = editor.getOptions();
+    options.setFlag(EditorOption::WordWrap, false);
+    editor.setOptions(options);
+    editor.setSyntaxer(std::make_shared<CppSyntaxer>());
+    auto &cf = editor.codeFolding();
+    cf.indentGuides = true;
+    cf.rainbowIndentGuides = false;
+    cf.rainbowIndents = false;
+    cf.fillIndents = false;
+    cf.indentGuidesColor = guideColor;
+    cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::LineStart;
+
+    const QStringList lines{
+        QString(),                   // 0: top blank line
+        QStringLiteral("        a"), // 1: non-blank indent 8
+        QString(),                   // 2: empty after indent 8
+        QStringLiteral("    "),      // 3: 4 spaces after indent 8
+        QStringLiteral("        "),  // 4: 8 spaces after indent 8
+        QStringLiteral("    b"),     // 5: non-blank indent 4
+        QString(),                   // 6: empty after indent 4
+        QString(),                   // 7: consecutive empty after indent 4
+        QStringLiteral("c"),         // 8: non-blank indent 0
+        QString(),                   // 9: empty after indent 0
+        QStringLiteral("    ")       // 10: 4 spaces after indent 0
+    };
+    editor.loadContent(lines);
+    const int rowHeight = editor.textHeight();
+    editor.resize(420, rowHeight * 13);
+    for (int r = 0; r < lines.size(); ++r)
+        QCOMPARE(editor.lineToRow(r), r);
+
+    auto render = [&]() {
+        QImage image(editor.viewport()->size(), QImage::Format_ARGB32);
+        editor.viewport()->render(&image);
+        return image;
+    };
+    auto guideXsAtRow = [&](const QImage &image, int lineIndex) {
+        QList<int> xs;
+        const int row = editor.lineToRow(lineIndex);
+        const int yTop = row * rowHeight + 2;
+        const int yBottom = qMin((row + 1) * rowHeight - 1, image.height());
+        for (int x = 0; x < image.width(); ++x) {
+            for (int y = yTop; y < yBottom; ++y) {
+                if (image.pixelColor(x, y) == guideColor) {
+                    xs.append(x);
+                    break;
+                }
+            }
+        }
+        return xs;
+    };
+
+    const QImage initialImage = render();
+    const QList<int> refXs = guideXsAtRow(initialImage, 1);
+    QCOMPARE(refXs.size(), 2);
+    const QList<int> none;
+    const QList<int> firstOnly{refXs[0]};
+    const QList<int> firstTwo{refXs[0], refXs[1]};
+
+    // Default is LineStart
+    QCOMPARE(cf.blankLineIndentGuideMode, BlankLineIndentGuideMode::LineStart);
+    QCOMPARE(guideXsAtRow(initialImage, 0), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 1), firstTwo);
+    QCOMPARE(guideXsAtRow(initialImage, 2), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 3), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 4), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 5), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 8), none);
+    QCOMPARE(guideXsAtRow(initialImage, 9), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 10), firstOnly);
+
+    cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::OwnIndent;
+    QImage img = render();
+    QCOMPARE(guideXsAtRow(img, 0), none);
+    QCOMPARE(guideXsAtRow(img, 2), none);
+    QCOMPARE(guideXsAtRow(img, 3), firstOnly);
+    QCOMPARE(guideXsAtRow(img, 4), firstTwo);
+    QCOMPARE(guideXsAtRow(img, 9), none);
+    QCOMPARE(guideXsAtRow(img, 10), firstOnly);
+    QCOMPARE(guideXsAtRow(img, 1), firstTwo);
+
+    cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::PreviousNonBlank;
+    img = render();
+    QCOMPARE(guideXsAtRow(img, 0), none);      // no previous non-blank line
+    QCOMPARE(guideXsAtRow(img, 1), firstTwo);
+    QCOMPARE(guideXsAtRow(img, 2), firstTwo);  // follows line 1 (indent 8)
+    QCOMPARE(guideXsAtRow(img, 3), firstTwo);  // ignores own 4 spaces, follows line 1
+    QCOMPARE(guideXsAtRow(img, 4), firstTwo);  // lines 2,3 still blank, still line 1
+    QCOMPARE(guideXsAtRow(img, 6), firstOnly); // follows line 5 (indent 4)
+    QCOMPARE(guideXsAtRow(img, 7), firstOnly); // consecutive blank
+    QCOMPARE(guideXsAtRow(img, 9), none);      // follows line 8 (indent 0)
+    QCOMPARE(guideXsAtRow(img, 10), none);     // follows line 8 despite own 4 spaces
+
+    cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::Hide;
+    img = render();
+    for (int r : {0, 2, 3, 4, 6, 7, 9, 10})
+        QCOMPARE(guideXsAtRow(img, r), none);
+    QCOMPARE(guideXsAtRow(img, 1), firstTwo);
+    QCOMPARE(guideXsAtRow(img, 5), firstOnly);
+    QCOMPARE(guideXsAtRow(img, 8), none);
+
+    // Global indentGuides switch still gates vertical guides in every mode
+    cf.indentGuides = false;
+    for (BlankLineIndentGuideMode mode : {BlankLineIndentGuideMode::PreviousNonBlank,
+                                         BlankLineIndentGuideMode::LineStart,
+                                         BlankLineIndentGuideMode::OwnIndent}) {
+        cf.blankLineIndentGuideMode = mode;
+        img = render();
+        QCOMPARE(guideXsAtRow(img, 1), none);
+        QCOMPARE(guideXsAtRow(img, 2), none);
+    }
+
+    // Seed cache above first visible row skips folded-hidden non-blank lines
+    QSynEdit foldEditor;
+    foldEditor.setFont(font);
+    foldEditor.setTabSize(4);
+    options = foldEditor.getOptions();
+    options.setFlag(EditorOption::WordWrap, false);
+    foldEditor.setOptions(options);
+    foldEditor.setSyntaxer(std::make_shared<CppSyntaxer>());
+    auto &fcf = foldEditor.codeFolding();
+    fcf.indentGuides = true;
+    fcf.rainbowIndentGuides = false;
+    fcf.rainbowIndents = false;
+    fcf.fillIndents = false;
+    fcf.indentGuidesColor = guideColor;
+    fcf.blankLineIndentGuideMode = BlankLineIndentGuideMode::PreviousNonBlank;
+    foldEditor.loadContent(QStringList{
+        QStringLiteral("    void f() {"),        // 0: visible fold header, indent 4
+        QStringLiteral("            hidden();"), // 1: hidden indent 12
+        QStringLiteral("}"),                    // 2: fold end line
+        QString()                               // 3: visible blank line after fold
+    });
+    const int foldRowHeight = foldEditor.textHeight();
+    foldEditor.resize(420, foldRowHeight * 4);
+    QVERIFY(foldEditor.collapse(0, 2));
+    QCOMPARE(foldEditor.lineToRow(3), foldEditor.lineToRow(0) + 1);
+
+    // Reference x of line 0's only guide while line 0 is on screen (top row = 0)
+    QImage foldImage(foldEditor.viewport()->size(), QImage::Format_ARGB32);
+    foldEditor.viewport()->render(&foldImage);
+    auto guideXsAtY = [&](const QImage &image, int yTop, int yBottom) {
+        QList<int> xs;
+        for (int x = 0; x < image.width(); ++x) {
+            for (int y = qMax(0, yTop); y < qMin(yBottom, image.height()); ++y) {
+                if (image.pixelColor(x, y) == guideColor) {
+                    xs.append(x);
+                    break;
+                }
+            }
+        }
+        return xs;
+    };
+    const QList<int> headerXs = guideXsAtY(foldImage, 2, foldRowHeight - 1);
+    QCOMPARE(headerXs.size(), 1);
+
+    // Make line 3 the very first painted row: initial seed must skip hidden lines 1 and 2
+    foldEditor.setTopLineSegment(3, 0);
+    foldEditor.viewport()->render(&foldImage);
+    const QList<int> blankAfterFoldXs = guideXsAtY(foldImage, 2, foldRowHeight - 1);
+    QCOMPARE(blankAfterFoldXs, headerXs);
 }
 
 void TestQSyneditDisplay::test_batched_highlight_preparation()

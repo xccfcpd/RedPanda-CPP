@@ -22,7 +22,9 @@
 #include <QThread>
 #include <QVector>
 #include <atomic>
+#include <functional>
 #include <memory>
+#include <qsynedit/cppidentifier.h>
 #include "statementmodel.h"
 #include "cpppreprocessor.h"
 #include "cppexpressionevaluator.h"
@@ -57,11 +59,11 @@ public:
     void addProjectFile(const QString &fileName);
     void addIncludePath(const QString& value);
     void removeProjectFile(const QString& value);
-    QList<PStatement> getListOfFunctions(const QString& fileName, const QString& phrase, int line) const;
+    QList<PStatement> getListOfFunctions(const QString& fileName, const QString& phrase, int line, int ch) const;
     QList<RankedFunctionCandidate> matchFunctionOverloads(
             const QList<PStatement> &candidates, const QVector<TypeInfo> &arguments,
             int minimumArgumentCount, const PTemplateBindingFrame &outerBindings = {}) const;
-    PStatement findScopeStatement(const QString& filename, int line) const;
+    PStatement findScopeStatement(const QString& filename, int line, int ch) const;
     PParsedFileInfo findFileInfo(const QString &filename) const;
     PStatement findFunctionAt(const QString& fileName, int line) const;
     PStatementList findNamespace(const QString& name, bool includeInline = false) const;
@@ -69,12 +71,12 @@ public:
     QList<PStatement> membersOfStatement(const PStatement &scopeStatement) const;
     QList<PStatement> resolveMembersOfClass(const PStatement &classStatement,
                                             const PStatement &accessScope) const;
-    PStatement findStatementOf(const QString& fileName, const QString& phrase, int line) const;
+    PStatement findStatementOf(const QString& fileName, const QString& phrase, int line, int ch) const;
     PStatement findStatementOf(const QString& fileName, const QString& phrase,
                                const PStatement& currentScope, PStatement& parentScopeType) const;
     PStatement findStatementOf(const QString& fileName, const QStringList& expression,
                                const PStatement& currentScope) const;
-    PStatement findStatementOf(const QString& fileName, const QStringList& expression, int line) const;
+    PStatement findStatementOf(const QString& fileName, const QStringList& expression, int line, int ch) const;
     PStatement findAliasedStatement(const PStatement& statement) const;
     QStringList getFunctionParameterNames(const PStatement& statement) const;
     QList<PStatement> listTypeStatements(const QString& fileName, int line) const;
@@ -107,21 +109,24 @@ public:
     CppPreprocessor::EventCounts preprocessorEventCountsForTest(const QString &fileName) const {
         return mPreprocessor->eventCounts(fileName);
     }
-    const QStringList &preprocessedForTest() const { return mPreprocessedForTest; }
-    const CppTokenizer::TokenList &tokenizerTokensForTest() const { return mTokenizerTokensForTest; }
+    const QVector<PreprocessedToken> &sessionTokensForTest() const { static const QVector<PreprocessedToken> sEmpty; return mPreprocessSessionForTest ? mPreprocessSessionForTest->tokens : sEmpty; }
     const QSet<QString> &projectFiles() const { return mProjectFiles; }
+    bool hasPendingParseFileCommandForTest() const { QMutexLocker locker(&mMutex); return mLastParseFileCommand != nullptr; }
+    void setAfterParsingReadHookForTest(std::function<void()> hook) { mAfterParsingReadHookForTest = std::move(hook); }
+    void setBlockingWaitHookForTest(std::function<void()> hook) { mBlockingWaitHookForTest = std::move(hook); }
+    bool parseFileDirectForTest(const QString &fileName, const QString &contextFilename) { return parseFile(fileName, contextFilename, false); }
+    int blockingWaiterCountForTest() const { QMutexLocker locker(&mMutex); return mBlockingWaiters; }
     static void resetApplicationExitFlagForTest();
 #endif
     bool isFileParsedInContext(const QString &fileName, const QString &contextFileName) const;
-    bool isLineVisible(const QString& fileName, int line) const;
+    bool isLineInActiveBranch(const QString& fileName, int line) const;
     bool isIncludeLine(const QString &line) const;
     bool isIncludeNextLine(const QString &line) const;
     bool isProjectHeaderFile(const QString& fileName) const;
     bool isSystemHeaderFile(const QString& fileName) const;
     void parseHardDefines();
-    CppCompilerType compilerType() const;
+    CppParsingOptions parsingOptions() const;
     bool parsing() const;
-    int cppVersion() const;
     static void prepareForApplicationExit();
     void stopParsing();
     void resetForReuse();
@@ -142,13 +147,15 @@ public:
     static bool isIdentifier(const QString& token) {
         return !token.isEmpty()
                 && ((token.startsWith("::") && token.length() > 2)
-                    || token.front() == '_' || token.front().isLetter());
+                    || cppIdStartCodePointLen(token, 0) > 0);
     }
     static constexpr bool isSpaceChar(const QChar& ch) { return ch == ' ' || ch == '\t'; }
 
     bool sharedByFiles() const;
     void setSharedByFiles(bool newSharedByFiles);
 
+    bool parseFileBlocking(const QString &fileName,
+                         const QString &contextFilename, bool updateView = true);
     static void parseFileBlocking(PCppParser parser, const QString &fileName,
                                   const QString &contextFilename, bool updateView = true);
     static void parseFileNonBlocking(PCppParser parser, const QString &fileName,
@@ -162,27 +169,35 @@ signals:
 
 private:
     bool parseFile(const QString& fileName, const QString& contextFilename, bool updateView);
+    bool doParseFile(const QString &fileName, const QString &contextFilename, bool updateView);
     PParseFileCommand retrievePendingParseFileCommand();
     void internalParse(const QString& fileName);
     void collectPreprocessorStatements(
-            const CppTokenizer &tokenizer,
+            const QVector<PreprocessedToken> &tokens,
             const QHash<QString, QStringList> &boundaryAncestors);
     void internalParseHardDefines();
     bool shouldStopParsing() const;
     void clearAnalysisResults();
-    CppEvaluationOptions evaluationOptions() const;
+    CppParsingOptions doParsingOptions() const;
     void invalidateSingleFile(const QString& fileName);
-    void removeStatementsInFile(const QString &fileName);
+    void removeStatementsInFile(
+            const QString &fileName,
+            const QHash<QString, PParsedFileInfo> &baselineFileInfos = {},
+            const QSet<QString> *preservedFiles = nullptr);
+    void cleanStatementsForBatch(const QString &fileName,
+                                       const QHash<QString, PParsedFileInfo> &baselineFileInfos,
+                                       const QSet<QString> &processedFiles,
+                                       const QSet<QString> &replayedFiles);
     void invalidateOutsideBoundaryFiles(const QString &fileName);
     QSet<QString> outsideBoundaryFiles(const QString &fileName) const;
     void internalInvalidateFiles(const QSet<QString>& files);
 
-    PStatement doFindStatementOf(const QString& fileName, const QString& phrase, int line) const;
+    PStatement doFindStatementOf(const QString& fileName, const QString& phrase, int line, int ch) const;
     PStatement doFindStatementOf(const QString& fileName, const QString& phrase,
                                  const PStatement& currentScope, PStatement& parentScopeType) const;
     PStatement doFindStatementOf(const QString& fileName, const QStringList& expression,
                                  const PStatement& currentScope) const;
-    PStatement doFindStatementOf(const QString& fileName, const QStringList& expression, int line) const;
+    PStatement doFindStatementOf(const QString& fileName, const QStringList& expression, int line, int ch) const;
     EvalResult doEvalExpression(const QString& fileName, QStringList& expression,
                                 const PStatement& currentScope,
                                 ExpressionEvalTrace *trace = nullptr,
@@ -218,7 +233,6 @@ private:
     };
 
     int mParserId;
-    ParserLanguage mLanguage;
     int mSerialCount;
     QString mSerialId;
     int mUniqId;
@@ -231,14 +245,19 @@ private:
     QSet<QString> mProjectFiles;
     QString mActiveFileName;
     QString mActiveContextFilename;
+    int mBlockingWaiters = 0;
     int mLockCount;
     bool mParsing;
     std::atomic_bool mStopParsing;
     PParseFileCommand mLastParseFileCommand;
     mutable QRecursiveMutex mMutex;
+    bool mDeferStatementInvalidation = false;
+    QSet<QString> mDeferredInvalidationFiles;
+    QHash<QString, PParsedFileInfo> mDeferredFileInfoSnapshots;
 #ifdef REDPANDA_PARSER_TEST
-    QStringList mPreprocessedForTest;
-    CppTokenizer::TokenList mTokenizerTokensForTest;
+    std::shared_ptr<CppPreprocessor::Session> mPreprocessSessionForTest;
+    mutable std::function<void()> mAfterParsingReadHookForTest;
+    std::function<void()> mBlockingWaitHookForTest;
 #endif
 
     friend class CppFileParserThread;

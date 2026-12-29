@@ -1,3 +1,5 @@
+#include <QDebug>
+#include <QElapsedTimer>
 #include <QTest>
 #include <QTemporaryDir>
 #include <algorithm>
@@ -102,22 +104,62 @@ void TestFileSearchEngine::test_search_file_encoding_and_errors()
     callbacks.onBatch = [&matches](const QVector<FileSearchMatch> &batch) {
         matches.append(batch);
     };
-    QCOMPARE(engine.searchFile(utf8Path, {QString::fromUtf8("变量"), false, true, false}, callbacks), 1);
+    QByteArray realEncoding;
+    NewlineType newlineType = NewlineType::Windows;
+    QCOMPARE(engine.searchFile(utf8Path, {QString::fromUtf8("变量"), false, true, false}, callbacks,
+                               ENCODING_AUTO_DETECT, &realEncoding, &newlineType), 1);
     QCOMPARE(matches.at(0).lineText, QString::fromUtf8("变量"));
+    QCOMPARE(realEncoding, QByteArray(ENCODING_UTF8));
+    QCOMPARE(newlineType, NewlineType::Unix);
     QCOMPARE(engine.searchFile(directory.filePath("missing.txt"), {"x", false, true, false}, callbacks), 0);
 
-    QString gbkPath = directory.filePath("gbk.txt");
-    file.setFileName(gbkPath);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    TextEncoder encoder("GBK");
-    auto gbk = encoder.encode(QString::fromUtf8("变量\n"));
-    QVERIFY(gbk.first);
-    QVERIFY(file.write(gbk.second) == gbk.second.size());
+    QString utf8CrlfPath = directory.filePath("utf8_crlf.txt");
+    file.setFileName(utf8CrlfPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    const QByteArray utf8Crlf = QString::fromUtf8("变量\r\n").toUtf8();
+    QVERIFY(file.write(utf8Crlf) == utf8Crlf.size());
     file.close();
-    matches.clear();
-    QCOMPARE(engine.searchFile(gbkPath, {QString::fromUtf8("变量"), false, true, false},
-                               callbacks, "GBK"), 1);
-    QCOMPARE(matches.at(0).lineText, QString::fromUtf8("变量"));
+    realEncoding.clear();
+    newlineType = NewlineType::Unix;
+    QCOMPARE(engine.searchFile(utf8CrlfPath, {QString::fromUtf8("变量"), false, true, false}, callbacks,
+                               ENCODING_AUTO_DETECT, &realEncoding, &newlineType), 1);
+    QCOMPARE(realEncoding, QByteArray(ENCODING_UTF8));
+    QCOMPARE(newlineType, NewlineType::Windows);
+
+    QString bomPath = directory.filePath("utf8_bom.txt");
+    file.setFileName(bomPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    const QByteArray bomBytes = QByteArray("\xEF\xBB\xBF", 3) + QString::fromUtf8("变量\r\n").toUtf8();
+    QVERIFY(file.write(bomBytes) == bomBytes.size());
+    file.close();
+    realEncoding.clear();
+    newlineType = NewlineType::Unix;
+    QCOMPARE(engine.searchFile(bomPath, {QString::fromUtf8("变量"), false, true, false}, callbacks,
+                               ENCODING_AUTO_DETECT, &realEncoding, &newlineType), 1);
+    QCOMPARE(realEncoding, QByteArray(ENCODING_UTF8_BOM));
+    QCOMPARE(newlineType, NewlineType::Windows);
+    QVERIFY(realEncoding != QByteArray(ENCODING_AUTO_DETECT));
+
+    TextEncoder encoder("GBK");
+    if (encoder.isValid()) {
+        QString gbkPath = directory.filePath("gbk.txt");
+        file.setFileName(gbkPath);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        auto gbk = encoder.encode(QString::fromUtf8("变量\n"));
+        QVERIFY(gbk.first);
+        QVERIFY(file.write(gbk.second) == gbk.second.size());
+        file.close();
+        matches.clear();
+        realEncoding.clear();
+        newlineType = NewlineType::Windows;
+        QCOMPARE(engine.searchFile(gbkPath, {QString::fromUtf8("变量"), false, true, false},
+                                   callbacks, "GBK", &realEncoding, &newlineType), 1);
+        QCOMPARE(matches.at(0).lineText, QString::fromUtf8("变量"));
+        QCOMPARE(realEncoding, QByteArray("GBK"));
+        QCOMPARE(newlineType, NewlineType::Unix);
+    } else {
+        qWarning() << "skip GBK file search check: GBK text converter is unavailable";
+    }
 
     QString binaryPath = directory.filePath("binary.txt");
     file.setFileName(binaryPath);
@@ -126,6 +168,33 @@ void TestFileSearchEngine::test_search_file_encoding_and_errors()
     QVERIFY(file.write(binary) == binary.size());
     file.close();
     QCOMPARE(engine.searchFile(binaryPath, {"a", false, true, false}, callbacks), 0);
+
+    QString badEncPath = directory.filePath("bad_encoding.txt");
+    QByteArray binaryBadBytes = QByteArrayLiteral("// ");
+    binaryBadBytes.append('\0');
+    binaryBadBytes.append(QByteArrayLiteral("\xFF\xFF\nint value = 1;\n"));
+    file.setFileName(badEncPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QVERIFY(file.write(binaryBadBytes) == binaryBadBytes.size());
+    file.close();
+    matches.clear();
+    realEncoding = "sentinel";
+    QCOMPARE(engine.searchFile(badEncPath, {"value", false, true, false}, callbacks,
+                               ENCODING_AUTO_DETECT, &realEncoding, &newlineType), 0);
+    QVERIFY(matches.isEmpty());
+    QCOMPARE(realEncoding, QByteArray("sentinel"));
+
+    file.setFileName(badEncPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    const QByteArray badUtf8Bytes = QByteArrayLiteral("// \xFF\xFF\xFF\nint value = 1;\n");
+    QVERIFY(file.write(badUtf8Bytes) == badUtf8Bytes.size());
+    file.close();
+    matches.clear();
+    realEncoding = "sentinel";
+    QCOMPARE(engine.searchFile(badEncPath, {"value", false, true, false}, callbacks,
+                               ENCODING_UTF8, &realEncoding, &newlineType), 0);
+    QVERIFY(matches.isEmpty());
+    QCOMPARE(realEncoding, QByteArray("sentinel"));
 }
 
 void TestFileSearchEngine::test_collect_files_filters_recursion_and_cancel()
@@ -223,4 +292,16 @@ void TestFileSearchEngine::test_profile()
         fileMatches += engine.searchFile(file.absoluteFilePath(), {"value", false, true, false}, callbacks);
     qInfo().noquote() << QString("SEARCH_PROFILE scenario=read-and-match ns=%1 files=%2 matches=%3")
                          .arg(filesTimer.nsecsElapsed()).arg(files.size()).arg(fileMatches);
+}
+
+void TestFileSearchEngine::test_progress_throttle_interval()
+{
+    SearchProgressThrottle throttle(60);
+    QVERIFY(throttle.shouldUpdateAt(0));
+    QVERIFY(!throttle.shouldUpdateAt(10));
+    QVERIFY(!throttle.shouldUpdateAt(59));
+    QVERIFY(throttle.shouldUpdateAt(60));
+    QVERIFY(!throttle.shouldUpdateAt(90));
+    QVERIFY(!throttle.shouldUpdateAt(119));
+    QVERIFY(throttle.shouldUpdateAt(120));
 }

@@ -35,6 +35,9 @@
 #define USER_CODE_IN_REPL_POS_BEGIN "%REPL_BEGIN%"
 #define USER_CODE_IN_REPL_POS_END "%REPL_END%"
 
+#include <QPointer>
+#include "src/symbolusagemanager.h"
+
 class Project;
 class CppParser;
 using PCppParser = std::shared_ptr<CppParser>;
@@ -349,6 +352,7 @@ public:
 
     CodeCompletionPopup *completionPopup() const;
     void setCompletionPopup(CodeCompletionPopup *newCompletionPopup);
+    void setSymbolUsageManager(SymbolUsageManager *manager);
 
     const GetSharedParserrFunc &getSharedParserFunc() const;
     void setGetSharedParserFunc(const GetSharedParserrFunc &newSharedParserProviderCallBack);
@@ -652,6 +656,7 @@ private:
     int mActiveBreakpointLine;
     PCppParser mParser;
     CodeCompletionPopup *mCompletionPopup;
+    QPointer<SymbolUsageManager> mSymbolUsageManager = nullptr;
     HeaderCompletionPopup *mHeaderCompletionPopup;
     FunctionTooltipWidget *mFunctionTooltip;
     QString mCurrentWord;
@@ -687,7 +692,7 @@ private:
     friend class TestEditorDisplay;
     friend class TestEditorSymbolCompletion;
     friend class TestEditorGeneral;
-    QMap<QString,StatementKind> mIdCache;
+    QHash<QString,StatementKind> mIdCache;
     qint64 mLastFocusOutTime;
 
     CodeSnippetsManager *mCodeSnippetsManager;
@@ -725,12 +730,20 @@ protected:
             const QSynedit::PConstSyntaxer &highlightSyntaxer,
             const std::shared_ptr<QHash<StatementKind, std::shared_ptr<ColorSchemeItem> > > &statementColors,
             bool includeTransientHighlights);
+    struct HighlightLineContext {
+        bool inActiveBranch = true;
+        bool isIncludeLine = false;
+        QString lineContent;
+        QVector<QString> cacheKeys;
+    };
     void prepareHighlightToken(
             int line, int ch, QSynedit::PaintHighlightToken &token,
             const PStatement *resolvedStatement,
             const QSynedit::PConstSyntaxer &highlightSyntaxer,
             const std::shared_ptr<QHash<StatementKind, std::shared_ptr<ColorSchemeItem> > > &statementColors,
-            bool includeTransientHighlights);
+            bool includeTransientHighlights,
+            const HighlightLineContext *lineContext = nullptr,
+            int tokenIndex = -1);
     // An undo/redo of a change that covered the whole content of the document (a
     // code formatting, a tool output replacement) must not be reported to the
     // models as a plain line deletion: the markers are put back on their code, see

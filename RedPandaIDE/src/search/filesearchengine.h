@@ -19,6 +19,7 @@
 
 #include <QFileInfo>
 #include <functional>
+#include <qt_utils/utils.h>
 #include <qsynedit/searcher/documentsearchsession.h>
 
 struct FileSearchMatch {
@@ -45,6 +46,19 @@ struct FileSearchCallbacks {
     CancelCallback shouldCancel;
 };
 
+// Decides whether a progress UI refresh should happen at a given elapsed time.
+class SearchProgressThrottle
+{
+public:
+    explicit SearchProgressThrottle(qint64 intervalMs = 60);
+    bool shouldUpdateAt(qint64 elapsedMs);
+
+private:
+    qint64 mIntervalMs;
+    qint64 mLastUpdateMs = 0;
+    bool mHasUpdated = false;
+};
+
 class FileSearchEngine {
 public:
     FileSearchEngine() = default;
@@ -58,7 +72,9 @@ public:
             const QString &fileName,
             const QSynedit::SearchQuery &query,
             const FileSearchCallbacks &callbacks,
-            const QByteArray &encoding = ENCODING_AUTO_DETECT);
+            const QByteArray &encoding = ENCODING_AUTO_DETECT,
+            QByteArray *realEncodingOut = nullptr,
+            NewlineType *newlineTypeOut = nullptr);
     QList<QFileInfo> collectFiles(
             const FileSearchRequest &request,
             const ProgressCallback &progress = {},

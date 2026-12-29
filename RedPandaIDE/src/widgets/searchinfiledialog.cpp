@@ -20,6 +20,7 @@
 #include <QMessageBox>
 #include <QDebug>
 #include <QProgressDialog>
+#include <QElapsedTimer>
 #include <QCompleter>
 #include <QFileDialog>
 #include <QButtonGroup>
@@ -203,12 +204,17 @@ void SearchInFileDialog::doSearch(bool replace)
         progressDlg.setWindowModality(Qt::WindowModal);
         progressDlg.show();
         QCoreApplication::processEvents();
+        QElapsedTimer progressTimer;
+        progressTimer.start();
+        SearchProgressThrottle progressThrottle(60);
         FileSearchRequest request{
             rootDir.path(), ui->txtFilters->text().split(";"),
             ui->chkSearchSubFolders->isChecked()};
         QList<QFileInfo> files = mFileSearchEngine.collectFiles(
                     request,
-                    [&progressDlg](int completed, int) {
+                    [&progressDlg, &progressTimer, &progressThrottle](int completed, int) {
+            if (!progressThrottle.shouldUpdateAt(progressTimer.elapsed()))
+                return;
             progressDlg.setLabelText(
                         SearchInFileDialog::tr(
                             "Calculating files for searching (%1)...").arg(completed));
@@ -222,9 +228,10 @@ void SearchInFileDialog::doSearch(bool replace)
         foreach (const QFileInfo &info, files) {
             QString curFilename =  info.absoluteFilePath();
             i++;
-            progressDlg.setValue(i);
-            progressDlg.setLabelText(tr("Searching %1/%2...").arg(i).arg(files.count())+"<br/>"+curFilename);
-            QCoreApplication::processEvents();
+            if (progressThrottle.shouldUpdateAt(progressTimer.elapsed())) {
+                progressDlg.setLabelText(tr("Searching %1/%2...").arg(i).arg(files.count())+"<br/>"+curFilename);
+                progressDlg.setValue(i);
+            }
             if (progressDlg.wasCanceled())
                 break;
             Editor * e = pMainWindow->editorManager()->getOpenedEditor(curFilename);
@@ -294,12 +301,16 @@ void SearchInFileDialog::doSearch(bool replace)
 
         progressDlg.setWindowModality(Qt::WindowModal);
         progressDlg.show();
+        QElapsedTimer progressTimer;
+        progressTimer.start();
+        SearchProgressThrottle progressThrottle(60);
         int i=0;
         foreach (PProjectUnit unit, pMainWindow->project()->unitList()) {
             i++;
-            progressDlg.setValue(i);
-            progressDlg.setLabelText(tr("Searching...")+"<br/>"+unit->fileName());
-            QCoreApplication::processEvents();
+            if (progressThrottle.shouldUpdateAt(progressTimer.elapsed())) {
+                progressDlg.setLabelText(tr("Searching...")+"<br/>"+unit->fileName());
+                progressDlg.setValue(i);
+            }
             if (progressDlg.wasCanceled())
                 break;
             QFileInfo info{unit->fileName()};
@@ -367,6 +378,15 @@ std::shared_ptr<SearchResultTreeItem> SearchInFileDialog::batchFindInEditor(
     PSearchResultTreeItem parentItem = std::make_shared<SearchResultTreeItem>();
     parentItem->filename = filename;
     parentItem->parent = nullptr;
+    QByteArray editorEncoding = editor->editorEncoding();
+    if (editorEncoding.isEmpty() || editorEncoding == ENCODING_AUTO_DETECT
+            || editorEncoding == ENCODING_PROJECT)
+        editorEncoding = editor->fileEncoding();
+    if (editorEncoding.isEmpty() || editorEncoding == ENCODING_AUTO_DETECT
+            || editorEncoding == ENCODING_PROJECT)
+        editorEncoding = ENCODING_UTF8;
+    parentItem->encoding = editorEncoding;
+    parentItem->newlineType = editor->getNewlineType();
     QSynedit::SearchQuery query{
         keyword, useRegex,
         searchOptions.testFlag(QSynedit::ssoMatchCase),
@@ -395,7 +415,14 @@ std::shared_ptr<SearchResultTreeItem> SearchInFileDialog::batchFindInFile(
     callbacks.onBatch = [parentItem](const QVector<FileSearchMatch> &matches) {
         appendSearchMatches(parentItem, matches);
     };
-    mFileSearchEngine.searchFile(filename, query, callbacks, encoding);
+    QByteArray realEncoding;
+    NewlineType newlineType = NewlineType::Windows;
+    mFileSearchEngine.searchFile(filename, query, callbacks, encoding, &realEncoding, &newlineType);
+    if (realEncoding.isEmpty() || realEncoding == ENCODING_AUTO_DETECT
+            || realEncoding == ENCODING_PROJECT)
+        realEncoding = ENCODING_UTF8;
+    parentItem->encoding = realEncoding;
+    parentItem->newlineType = newlineType;
     return parentItem;
 }
 

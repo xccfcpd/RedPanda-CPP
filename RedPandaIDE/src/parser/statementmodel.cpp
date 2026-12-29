@@ -42,11 +42,10 @@ QString occurrenceOwner(const StatementOccurrence &occurrence)
 
 void updateNamespaceSource(const PStatement &statement)
 {
-    auto nameSpace = std::dynamic_pointer_cast<NamespaceStatement>(statement);
     if (statement->declarations.isEmpty()) {
         statement->definition = StatementOccurrence{};
         setStatementHasDefinition(statement, false);
-        nameSpace->declSpecifierProperties.setFlag(DeclSpecifierProperty::Inline, false);
+        statement->declSpecifierProperties.setFlag(DeclSpecifierProperty::Inline, false);
         return;
     }
     statement->definition = *statement->declarations.constBegin();
@@ -55,7 +54,7 @@ void updateNamespaceSource(const PStatement &statement)
     for (const StatementOccurrence &occurrence : statement->declarations) {
         isInline |= occurrence.declSpecifierProperties.testFlag(DeclSpecifierProperty::Inline);
     }
-    nameSpace->declSpecifierProperties.setFlag(DeclSpecifierProperty::Inline, isInline);
+    statement->declSpecifierProperties.setFlag(DeclSpecifierProperty::Inline, isInline);
 }
 
 struct StatementModelProfileScope {
@@ -123,24 +122,28 @@ bool StatementModel::isInFile(const PStatement &statement, const QString &fileNa
     return hasDeclarationInFile(statement, fileName) || definitionMatches;
 }
 
-void StatementModel::removeDeclarations(const PStatement &statement, const QString &fileName)
+void StatementModel::removeDeclarations(const PStatement &statement, const QString &fileName,
+                                        const QSet<QString> *preservedFiles)
 {
-    statement->declarations.remove(fileName);
+    if (!preservedFiles)
+        statement->declarations.remove(fileName);
     for (auto it = statement->declarations.begin(); it != statement->declarations.end();) {
-        if (it.value().fileName == fileName)
+        const bool matches = (it.key() == fileName || it.value().fileName == fileName)
+                && (!preservedFiles || !preservedFiles->contains(it.value().fileName));
+        if (matches)
             it = statement->declarations.erase(it);
         else
             ++it;
     }
-    auto normal = std::dynamic_pointer_cast<Statement>(statement);
-    if (!normal)
+    if (statement->kind == StatementKind::Namespace
+            || statement->kind == StatementKind::InlineAlias)
         return;
     DeclSpecifierProperties properties;
     if (statementHasDefinition(statement))
         properties = statement->definition.declSpecifierProperties;
     for (const StatementOccurrence &occurrence : statement->declarations)
         properties |= occurrence.declSpecifierProperties;
-    normal->declSpecifierProperties = properties;
+    statement->declSpecifierProperties = properties;
     statement->properties.setFlag(StatementProperty::Static,
                                   properties.testFlag(DeclSpecifierProperty::Static));
     statement->properties.setFlag(StatementProperty::Constexpr,
@@ -148,16 +151,41 @@ void StatementModel::removeDeclarations(const PStatement &statement, const QStri
 }
 
 void StatementModel::removeNamespaceDeclarations(const PStatement &statement,
-                                                 const QString &fileName)
+                                                 const QString &fileName,
+                                                 const QSet<QString> *preservedFiles)
 {
-    statement->declarations.remove(fileName);
+    if (!preservedFiles)
+        statement->declarations.remove(fileName);
     for (auto it = statement->declarations.begin(); it != statement->declarations.end();) {
-        if (it.value().fileName == fileName)
+        const bool matches = (it.key() == fileName || it.value().fileName == fileName)
+                && (!preservedFiles || !preservedFiles->contains(it.value().fileName));
+        if (matches)
             it = statement->declarations.erase(it);
         else
             ++it;
     }
     updateNamespaceSource(statement);
+}
+
+void StatementModel::clear()
+{
+    mCount = 0;
+    for (const PStatement &statement : mGlobalStatements)
+        clearStatementTree(statement);
+    mGlobalStatements.clear();
+}
+
+void StatementModel::clearStatementTree(const PStatement &statement)
+{
+    if (!statement)
+        return;
+    if (isScopeStatement(statement)) {
+        auto *scope = static_cast<ScopeStatement *>(statement.get());
+        for (const PStatement &child : scope->children)
+            clearStatementTree(child);
+        scope->children.clear();
+    }
+    statement->declarations.clear();
 }
 
 void StatementModel::add(const PStatement& statement)
@@ -167,15 +195,10 @@ void StatementModel::add(const PStatement& statement)
         return;
     ++statementModelProfile.addCount;
     PStatement parent = statement->parentScope.lock();
-    if (parent) {
-        if (parent->kind == StatementKind::Namespace)
-            addMember(std::dynamic_pointer_cast<NamespaceStatement>(parent)->children, statement);
-        else
-            addMember(std::dynamic_pointer_cast<Statement>(parent)->children, statement);
-    } else {
+    if (isScopeStatement(parent))
+        addMember(static_cast<ScopeStatement *>(parent.get())->children, statement);
+    else
         addMember(mGlobalStatements, statement);
-    }
-    mStatements.append(statement);
     ++mCount;
 }
 
@@ -183,17 +206,24 @@ void StatementModel::deleteStatement(const PStatement& statement)
 {
     if (!statement)
         return;
+    bool removed;
     PStatement parent = statement->parentScope.lock();
-    if (parent) {
-        if (parent->kind == StatementKind::Namespace)
-            deleteMember(std::dynamic_pointer_cast<NamespaceStatement>(parent)->children, statement);
-        else
-            deleteMember(std::dynamic_pointer_cast<Statement>(parent)->children, statement);
-    } else {
-        deleteMember(mGlobalStatements, statement);
+    if (isScopeStatement(parent))
+        removed = deleteMember(static_cast<ScopeStatement *>(parent.get())->children, statement);
+    else
+        removed = deleteMember(mGlobalStatements, statement);
+    if (removed)
+        mCount -= subtreeCount(statement);
+}
+
+int StatementModel::subtreeCount(const PStatement &statement) const
+{
+    int result = 1;
+    if (statement->kind != StatementKind::InlineAlias) {
+        for (const PStatement &child : childrenStatements(statement))
+            result += subtreeCount(child);
     }
-    if (mStatements.removeOne(statement))
-        --mCount;
+    return result;
 }
 
 #ifdef QT_DEBUG
@@ -205,36 +235,6 @@ void StatementModel::dump(const QString &logFile) const
         dumpStatementMap(mGlobalStatements, out, 0);
     }
 }
-
-void StatementModel::dumpAll(const QString &logFile) const
-{
-    QFile file(logFile);
-    if (file.open(QFile::WriteOnly | QFile::Truncate)) {
-        QTextStream out(&file);
-        StatementList statements = mStatements;
-        std::sort(statements.begin(), statements.end(),
-                  [](const PStatement &a, const PStatement &b) {
-            StatementOccurrence aDeclaration = statementDeclarationForNavigation(a, QString());
-            StatementOccurrence bDeclaration = statementDeclarationForNavigation(b, QString());
-            if (aDeclaration.fileName != bDeclaration.fileName)
-                return aDeclaration.fileName < bDeclaration.fileName;
-            return aDeclaration.range.start < bDeclaration.range.start;
-        });
-        for (const PStatement &statement : statements) {
-            StatementOccurrence declaration = statementDeclarationForNavigation(statement, QString());
-            StatementOccurrence definition = statementDefinitionForNavigation(statement);
-            out << QString("%1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12")
-                   .arg(statement->command).arg(int(statement->kind))
-                   .arg(statementType(statement)).arg(statement->fullName)
-                   .arg((size_t)(statement->parentScope.lock().get()))
-                   .arg((int)statement->accessibility)
-                   .arg(declaration.fileName)
-                   .arg(declaration.range.start.line)
-                   .arg(definition.fileName)
-                   .arg(definition.range.start.line) << Qt::endl;
-        }
-    }
-}
 #endif
 
 void StatementModel::addMember(StatementMap &map, const PStatement& statement)
@@ -243,31 +243,32 @@ void StatementModel::addMember(StatementMap &map, const PStatement& statement)
         map.insert(statement->command, statement);
 }
 
-void StatementModel::deleteMember(StatementMap &map, const PStatement& statement)
+bool StatementModel::deleteMember(StatementMap &map, const PStatement& statement)
 {
     if (!statement)
-        return;
+        return false;
+    bool removed = false;
     for (auto it = map.find(statement->command);
             it != map.end() && it.key() == statement->command;) {
-        PStatement indexed = it.value().lock();
-        if (!indexed || indexed == statement)
+        if (it.value() == statement) {
             it = map.erase(it);
-        else
+            removed = true;
+        } else {
             ++it;
+        }
     }
+    return removed;
 }
 
 void StatementModel::dumpStatementMap(const StatementMap &map, QTextStream &out, int level) const
 {
     QString indent(level, '\t');
-    for (const std::weak_ptr<AbstractStatement> &weakStatement : map) {
-        PStatement statement = weakStatement.lock();
-        if (!statement)
-            continue;
+    for (const PStatement &statement : map) {
         QString normalizedArgs;
         QString args;
-        if (statement->kind != StatementKind::Namespace) {
-            auto normal = std::dynamic_pointer_cast<Statement>(statement);
+        if (statement->kind != StatementKind::Namespace
+                && statement->kind != StatementKind::InlineAlias) {
+            const auto *normal = static_cast<const Statement *>(statement.get());
             normalizedArgs = normal->normalizedArgs;
             args = normal->args;
         }
@@ -283,6 +284,8 @@ void StatementModel::dumpStatementMap(const StatementMap &map, QTextStream &out,
                .arg(definition.fileName)
                .arg(definition.range.start.line);
         out << Qt::endl;
+        if (statement->kind == StatementKind::InlineAlias)
+            continue;
         const StatementMap &children = childrenStatements(statement);
         if (children.isEmpty())
             continue;

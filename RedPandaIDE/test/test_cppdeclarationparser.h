@@ -7,6 +7,7 @@ class TestCppDeclarationParser : public CppParserComponentTestCase
 {
     Q_OBJECT
 private slots:
+    void test_token_view_string_pool();
     void test_template_parameter_alpha_encoding();
     void test_type_template_arguments();
     void test_array_declarator_order();
@@ -34,6 +35,7 @@ private slots:
     void test_parse_template_specializations();
     void test_syntax_class_declarations();
     void test_class_base_list_nested_commas();
+    void test_syntax_trailing_declarator_initializers();
     void test_syntax_template_declarations();
     void test_syntax_namespace_declarations();
     void test_syntax_enum_declarations();

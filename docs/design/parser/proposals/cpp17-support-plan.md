@@ -102,14 +102,13 @@ ranges/views 最后处理，并在共同基础稳定后单独设计。开始前�
 
 - `operator()` 成员函数和模板类成员函数（如 `A<T>::f`）等 cppreference 已记录缺口。
 - 同一声明中的多个成员函数 declarator、trailing-return 函数指针、namespace 成员函数体内 `extern` 归属、range-for 的 `char const c` 变量形式。
-- if 条件中的结构化绑定。
-- 结构化绑定目前只创建类型为 `auto` 的变量，没有数组、公开数据成员和 tuple-like 三类推导。
+- 结构化绑定已支持 `auto`/`auto&`/`const auto&`/`auto&&`、if/switch init、range-for 及三类常用类型推导（现状与证据见 `testing/syntax-coverage.md`）；尚未支持用户自定义 `tuple_size`/`tuple_element` 协议和仅含基类成员的聚合分解。
 
 ### 模板与表达式
 
 - parameter pack 展开、包索引和依赖包的返回类型。
 - 通用 SFINAE 和 detection idiom；当前 `void_t` 只覆盖已验收的有限形式，不能外推为通用支持。
-- CTAD 与 deduction guide 求值；guide 当前只消费语法，不生成 Statement。
+- CTAD 已支持普通构造函数隐式 guide 和显式 guide 的基础推导（guide 不生成 Statement，细节见 `cppparser-design.md`）；`initializer_list` 特有过载决议、参数包构造推导和包大小常量表达式仍未支持。
 - 完整重载决议、隐式转换序列和模板特化排序。
 - auto 函数返回类型的通用函数体推导。
 - 通用 constexpr 与任意模板元编程不在本计划内。
