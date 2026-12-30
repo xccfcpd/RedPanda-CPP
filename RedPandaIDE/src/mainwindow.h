@@ -16,6 +16,7 @@
  */
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
+#include "qsynedit/types.h"
 
 #include "qt_utils/utils.h"
 #include <QFileSystemWatcher>
@@ -127,6 +128,7 @@ public:
 
     void updateForEncodingInfo(const Editor* editor);
     void updateForLineEndingInfo(const Editor* editor);
+    void updateForIndentInfo(const Editor* editor);
     void updateStatusbarForLineCol(const Editor* editor);
     void updateForStatusbarModeInfo(const Editor* editor);
     void updateStatusbarMessage(const QString& s);
@@ -224,7 +226,7 @@ public:
     TodoModel* todoModel();
 
     Editor* openFile(QString filename, bool activate=true, FileType fileType=FileType::None, const QString& contextFile = QString());
-    void openProject(QString filename, bool openFiles = true);
+    void openProject(QString filename, bool autoOpenLayout = true);
     void changeOptions(const QString& widgetName=QString(), const QString& groupName=QString());
     void changeProjectOptions(const QString& widgetName=QString(), const QString& groupName=QString());
 
@@ -310,6 +312,7 @@ private:
     void buildContextMenus();
     void buildEncodingMenu();
     void buildNewlineMenu();
+    void buildIndentMenu();
     void maximizeEditor();
     QStringList getBinDirsForCurrentEditor();
     QStringList getDefaultCompilerSetBinDirs();
@@ -351,7 +354,6 @@ private:
                                    bool clearFilter = true);
     void setProjectViewCurrentUnit(std::shared_ptr<ProjectUnit> unit);
 
-    void reparseNonProjectEditors();
     QString switchHeaderSourceTarget(Editor *editor);
 
     void modifyBreakpointCondition(int index);
@@ -390,6 +392,7 @@ private slots:
     void onDebugConsoleContextMenu(const QPoint& pos);
     void onFileEncodingContextMenu(const QPoint& pos);
     void onLineEndingContextMenu(const QPoint& pos);
+    void onIndentContextMenu(const QPoint& pos);
     void onFilesViewContextMenu(const QPoint& pos);
     void onLstProblemSetContextMenu(const QPoint& pos);
     void onTableProblemCasesContextMenu(const QPoint& pos);
@@ -927,15 +930,18 @@ private slots:
 
 private:
     void applyNewlineTypeToCurrentEditor(NewlineType type);
+    void applyIndentStyleToCurrentEditor(QSynedit::IndentStyleType type, int width);
     Ui::MainWindow *ui;
     bool mFullInitialized;
     EditorManager *mEditorManager;
     QLabel *mFileInfoStatus;
     LabelWithMenu *mFileEncodingStatus;
     LabelWithMenu *mLineEndingStatus;
+    LabelWithMenu *mIndentStatus = nullptr;
     QLabel *mFileModeStatus;
     QMenu *mMenuEncoding;
     QMenu *mMenuNewline;
+    QMenu *mMenuIndent = nullptr;
     QMenu *mMenuExport;
     QMenu *mMenuEncodingList;
     QMenu *mMenuRecentFiles;
@@ -957,8 +963,6 @@ private:
     SearchInFileDialog *mSearchInFilesDialog;
     SearchDialog *mSearchDialog;
     bool mQuitting;
-    bool mOpeningFiles;
-    bool mOpeningProject;
     bool mClosingProject;
     QElapsedTimer mParserTimer;
     int  mParsingCount;
@@ -1129,8 +1133,6 @@ public:
     bool isQuitting() const;
     const std::shared_ptr<VisitHistoryManager> &visitHistoryManager() const;
     bool closingProject() const;
-    bool openingFiles() const;
-    bool openingProject() const;
 
     OJProblemSetModel *getOJProblemSetModel() const;
     OJProblemModel *getOJProblemModel() const;

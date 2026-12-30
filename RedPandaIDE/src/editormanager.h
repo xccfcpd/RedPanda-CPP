@@ -35,6 +35,23 @@
 
 class MainWindow;
 class Project;
+
+struct EditorOpenRequest {
+    QString filename;
+    QByteArray encoding;
+    QTabWidget *page = nullptr;
+    FileType fileType = FileType::None;
+    QString contextFile;
+    int readOnly = -1;
+    bool applyLayout = false;
+    int caretX = 0;
+    int caretY = 0;
+    int topLine = 0;
+    int topSegment = 0;
+    int left = 0;
+    int wordWrap = -1;
+    bool focused = false;
+};
 class EditorManager : public QObject
 {
     Q_OBJECT
@@ -54,6 +71,12 @@ public:
                       FileType fileType, const QString& contextFile,
                      bool newFile,
                      QTabWidget* page=nullptr);
+
+    Editor* openFile(QString filename, bool activate=true, FileType fileType=FileType::None,
+                     const QString &contextFile = QString(),
+                     const QByteArray &encoding = QByteArray(), QTabWidget *page = nullptr);
+    void openFiles(const QStringList &files);
+    void openFiles(const QList<EditorOpenRequest> &requests, bool restoreSplitVisibleTabs = false);
 
     Editor* getEditor(int index=-1, QTabWidget* tabsWidget=nullptr) const;
 
@@ -173,9 +196,10 @@ public:
     QTabWidget *rightPageWidget() const;
 
     PCppParser sharedParser(ParserLanguage language, const QTabWidget *widget);
-    void resetSharedParsers();
+    void refreshNonProjectParsers();
 
     PCppParser createParserForEditor(Editor *editor);
+    void updateParserForEditor(Editor *editor);
 
     std::unique_ptr<BaseReformatter> createReformatterForEditor(Editor *);
 
@@ -195,7 +219,6 @@ signals:
 private:
     void doAutoSave(Editor *editor);
     PCppParser sharedParser(QHash<ParserLanguage,std::weak_ptr<CppParser>> & sharedParsers, ParserLanguage language);
-    void resetSharedParsers(QHash<ParserLanguage,std::weak_ptr<CppParser>> & sharedParsers);
 
     QTabWidget* getNewEditorPageControl() const;
     QTabWidget* getFocusedPageControl() const;
@@ -246,6 +269,7 @@ private:
     QSplitter *mSplitter;
     QWidget *mPanel;
     int mUpdateCount;
+    QHash<Editor *, bool> mSavedAutoReparseStates;
     QHash<const QSynedit::Document*, QPointer<Editor>> mStructuralWired;
     QHash<ParserLanguage,std::weak_ptr<CppParser>> mSharedParsers;
     QHash<ParserLanguage,std::weak_ptr<CppParser>> mSharedParsersForRight;

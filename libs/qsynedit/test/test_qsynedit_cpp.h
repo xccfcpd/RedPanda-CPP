@@ -15,6 +15,7 @@ private slots:
     void loadDemoFile();
 
     void test_next_char();
+    void test_multi_line_modified_status();
     void test_get_token_data();
     void test_get_token();
     void test_token_begin_data();
@@ -208,6 +209,10 @@ private slots:
     void test_shared_document_caret_shift();
     void test_shared_document_close_first_view();
     void test_shared_document_modified_sync();
+    void test_indent_style_editing_cross_width_data();
+    void test_indent_style_editing_cross_width();
+    void test_convert_indentation();
+    void test_shared_document_indent_style();
 };
 
 }

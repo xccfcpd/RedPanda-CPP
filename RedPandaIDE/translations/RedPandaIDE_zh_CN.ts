@@ -2208,8 +2208,8 @@ p, li { white-space: pre-wrap; }
     </message>
     <message>
         <location filename="../src/settingsdialog/editorgeneralwidget.cpp"/>
-        <source>Line Start Only</source>
-        <translation>仅行首</translation>
+        <source>Follow Previous Non-blank Line Start</source>
+        <translation>沿用上一个非空行行首</translation>
     </message>
     <message>
         <location filename="../src/settingsdialog/editorgeneralwidget.cpp"/>
@@ -2328,6 +2328,18 @@ p, li { white-space: pre-wrap; }
         <location line="+1"/>
         <source>UTF-8 BOM</source>
         <translation>UTF-8 BOM</translation>
+    </message>
+    <message>
+        <source>Default indentation for new files</source>
+        <translation>新建文件的默认缩进方式</translation>
+    </message>
+    <message>
+        <source>Spaces</source>
+        <translation>空格</translation>
+    </message>
+    <message>
+        <source>Width:</source>
+        <translation>宽度:</translation>
     </message>
 </context>
 <context>
@@ -7188,6 +7200,40 @@ p, li { white-space: pre-wrap; }
         <source>Files added by file type; the folder layout is kept only in the custom view.</source>
         <translation>文件已按类型加入工程；文件夹层级仅在自定义视图中保留。</translation>
     </message>
+    <message>
+        <source>Indentation</source>
+        <translation>缩进方式</translation>
+    </message>
+    <message>
+        <source>Spaces: %1</source>
+        <translation>空格: %1</translation>
+    </message>
+    <message>
+        <source>Custom Spaces...</source>
+        <translation>自定义空格...</translation>
+    </message>
+    <message>
+        <source>Indent Width</source>
+        <translation>缩进宽度</translation>
+    </message>
+    <message>
+        <source>Spaces per indent level:</source>
+        <translation>每级缩进的空格数:</translation>
+    </message>
+    <message>
+        <source>Indentation Style</source>
+        <translation>缩进方式</translation>
+    </message>
+    <message>
+        <source>Convert existing indentation to the new indent style?</source>
+        <translation>是否将文档中已有的行首缩进替换为新的缩进方式？</translation>
+    </message>
+    <message>
+        <source>Yes: replace leading indentation in all lines and switch to the new style.
+No: switch the style only for future edits.</source>
+        <translation>是：替换所有行的行首缩进并切换到新方式。
+否：仅切换缩进方式，之后的新增编辑按新方式处理。</translation>
+    </message>
 </context>
 <context>
     <name>MemoryModel</name>
@@ -10961,6 +11007,10 @@ p, li { white-space: pre-wrap; }
         <location line="+7"/>
         <source>Replace tab with spaces</source>
         <translation>自动使用空格代替制表符(Tab)</translation>
+    </message>
+    <message>
+        <source>Add Indent after { and :</source>
+        <translation type="vanished">在{和:的下一行添加缩进</translation>
     </message>
     <message>
         <location line="+25"/>

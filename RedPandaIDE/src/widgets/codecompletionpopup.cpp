@@ -657,7 +657,7 @@ void CodeCompletionPopup::getCompletionFor(
             }
     }
 
-    if (!mParser || !mParser->enabled())
+    if (!mParser)
         return;
 
     if (!mParser->freeze())
@@ -852,8 +852,6 @@ void CodeCompletionPopup::getCompletionForFunctionWithoutDefinition(const QStrin
     if(!mParser) {
         return;
     }
-    if (!mParser->enabled())
-        return;
     if (memberOperator.isEmpty() && ownerExpression.isEmpty() && memberExpression.isEmpty())
         return;
 
@@ -939,8 +937,6 @@ void CodeCompletionPopup::getCompletionForFunctionWithoutDefinition(const QStrin
 
 void CodeCompletionPopup::getCompletionListForLabels(const QString &fileName, int line)
 {
-    if (!mParser->enabled())
-        return;
 
     if (!mParser->freeze())
         return;
@@ -1000,8 +996,6 @@ void CodeCompletionPopup::getCompletionListForNamespaces(const QStringList &owne
                                                          const QString& fileName,
                                                          int line)
 {
-    if (!mParser->enabled())
-        return;
 
     if (!mParser->freeze())
         return;
@@ -1064,8 +1058,6 @@ void CodeCompletionPopup::getCompletionListForTypes(const QString &preWord, cons
             addKeyword(keyword);
         }
     }
-    if (!mParser->enabled())
-        return;
 
     if (!mParser->freeze())
         return;
@@ -1084,8 +1076,6 @@ void CodeCompletionPopup::getCompletionListForTypes(const QString &preWord, cons
 
 void CodeCompletionPopup::getCompletionListForLiteralOperators(const QString &fileName, int line)
 {
-    if (!mParser->enabled())
-        return;
 
     if (!mParser->freeze())
         return;

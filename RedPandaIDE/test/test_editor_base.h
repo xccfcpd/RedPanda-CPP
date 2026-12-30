@@ -19,6 +19,8 @@ public:
     ~TestEditorBase() override;
 protected:
     void init_editor();
+    void cleanupParser();
+
     // The editor is shared by all the tests of a class (see init_editor()), so a
     // callback installed by one of them must not be left for the next one: it usually
     // captures the model of the test that installed it, which is destroyed with it

@@ -1,10 +1,19 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Store indent style (Tab, or Spaces with a width that defaults to 4) per document, auto-detect it when opening disk files with fallback to the global default for new or unindented files, and show it in a status bar indicator and Edit menu that can also convert existing leading indentation after confirmation.
+  - enhancement: Use the document indent style for autoindent, Tab/Shift+Tab block indent/unindent, Backspace/Delete space group deletion and indent guide spacing (replacing the global TabsToSpaces option, with legacy settings migrated), while Tab glyph display width remains controlled by Tab Width; global default indent setting (default Tab) lives in Editor Misc settings.
+  - fix: Resolve parameter-list positions to their enclosing function scope so typing a parameter name does not trigger unwanted completion popups, and scope lookup for prototypes or lambda parameters maps to the owning function.
+  - fix: Avoid crashing when renaming a project file that is not currently open in any editor.
+  - fix: Remove the declaration range post-pass so a function prototype cannot absorb a following standalone block into its body, and keep body ranges and control-statement ranges consistent.
+  - enhancement: Store parser scope indexes in append-only nodes with binary-searched child lists so scope handles stay stable, lookups fall back cleanly over expired nodes, and scope registration avoids quadratic array maintenance.
   - fix: Rename parameters reliably from either the parameter declaration or body usages without touching same-named variables in sibling functions, and keep `if` init variables visible in `else` blocks.
   - fix: Rename a class or constructor together with its destructors, and explicitly reject renaming destructors, operator symbols, keywords, or literals without modifying files.
   - fix: Resolve `this->member` and unqualified inherited member names inside class member functions for navigation, highlight and rename, and look up scopes by line and column instead of line-only matching.
   - fix: Check keywords against the self-contained parser keyword table instead of an uninitialized legacy map, and exclude compiler-internal extension names from C++ keyword completion.
   - enhancement: Avoid redundant QString handle copies and allocations in basic text search pattern lookup and refactor command matching.
+  - fix: Reconfigure and reset parsers for all non-project editors (shared and unshared, including hidden tabs) on compiler-set or settings changes without touching project parsers, reparse only visible non-project editors once per parser, and apply share-parser/code-completion toggles to their parser assignments.
+  - enhancement: Open project layout files in one batch after configuring the project parser and load project bookmarks/breakpoints, restoring layout first and parsing only the final active file instead of switching and reparsing each opened tab along the way.
+  - enhancement: Restore last-open session tabs and project layout fallback in one batched EditorManager::openFiles pass, applying per-file panel, encoding, read-only and cursor/scroll state before a single reparse of the left and right current editors.
   - fix: Record file encoding and newline type during Find in Files and Refactor scanning, and load and save unopened files with the recorded values so BOM, project encodings such as GBK, and CRLF/LF are preserved regardless of system locale; skip files with undetermined encoding in Find in Files and fail Refactor instead of writing mojibake.
   - enhancement: Speed up project-wide Find References and Rename by scanning each file lexically once per search without creating temporary Editor widgets, then resolving candidates per translation unit and deduplicating with hash indexes.
   - enhancement: Speed up Find in Files searches by throttling progress dialog updates to 60ms intervals and removing duplicate processEvents calls after modal setValue (which already pumps events).
@@ -13,6 +22,7 @@ Red Panda C++ Version 4.0
   - enhancement: Support C++17 structured bindings with auto&, const auto&, auto&& and range-for declarations, create binding variables in their enclosing scopes (including switch init-statements), and deduce binding types for arrays, aggregate members and std::tuple/std::pair/std::array.
   - enhancement: Speed up code completion filtering and sorting (~69% faster in microbenchmarks) by storing match ranges and scores in popup-local value buffers instead of allocating per-match objects on shared AST statements.
   - fix: Use persistent symbol usage statistics for completion usage sorting and increment them on selection without overwriting stored counts after reparse or restart.
+  - fix: Trigger one automatic reparse after multi-line batch edits (Replace All, block comment/indent, multi-line moves) without reparsing per typed character or single-word paste, and refresh the parser AST once after Find in Files replacement or multi-file rename without parsing half-renamed intermediate states.
 
   - fix: Keep Function derivations in function type typedefs instead of stripping them from typeInfo so function typedef pointers resolve to the correct function type.
   - fix: Support calling function pointer variables (including typedef pointers, member function pointer fields and function-type-typedef pointers) in expression evaluation, and decay bare function names to function pointers in call arguments instead of matching int parameters.
@@ -25,7 +35,7 @@ Red Panda C++ Version 4.0
 
   - enhancement: Reduce QSynEdit paint and folding lookup overhead with binary search in foldStartAtLine and fold candidate range boundaries in checkFoldRange, skipping layout hash lookups in non-wrapped line stepping, reusing one line-scan syntaxer per paint pass, and trimming redundant syntaxer state and glyph string work.
   - enhancement: Speed up semantic highlight expression extraction by sharing one back-scan syntaxer and removing per-identifier token vector copies and redundant cache key formatting.
-  - enhancement: Add blank line indent guide option (follow previous non-blank line, line start only, own indent, or hide; defaults to line start only) in Editor General settings.
+  - enhancement: Add blank line indent guide option (follow previous non-blank line, follow previous non-blank line's line-start guide, own indent, or hide; defaults to following the previous non-blank line's line-start guide) in Editor General settings.
   - fix: Run parseFileBlocking synchronously on the parser with priority over queued nonblocking requests.
   - enhancement: Skip expression delimiters with stack-resident delimiter lists instead of per-token QSet and QString allocations.
   - enhancement: Avoid redundant candidate list copies, parameter normalization scans and string allocations in declaration lookup and merge.

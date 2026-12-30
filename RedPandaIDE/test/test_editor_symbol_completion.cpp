@@ -1,4 +1,5 @@
 #include <QTest>
+#include "test_parser_utils.h"
 #include "src/settings/codecompletionsettings.h"
 #include "src/settings/dirsettings.h"
 #include "src/settings/editorsettings.h"
@@ -33,8 +34,9 @@ void TestEditorSymbolCompletion::configureIndentation(bool autoIndent, bool tabs
     mEditor->setTabSize(4);
     mEditor->setAutoIndent(autoIndent);
     QSynedit::EditorOptions options = mEditor->getOptions();
-    options.setFlag(QSynedit::EditorOption::TabsToSpaces, tabsToSpaces);
     mEditor->setOptions(options);
+    mEditor->setIndentStyle(tabsToSpaces ? QSynedit::IndentStyleType::Spaces
+                                        : QSynedit::IndentStyleType::Tab, 4);
 }
 
 void TestEditorSymbolCompletion::assertEditingArea(int line, int begin, int end)
@@ -2301,7 +2303,7 @@ void TestEditorSymbolCompletion::test_unknown_receiver_hides_existing_completion
         buffer = lines;
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(parser, "main.cpp", "");
+    parseFileBlockingForTest(parser, "main.cpp", "");
 
     CodeCompletionSettings completionSettings(mSettingsPersistor.get());
     completionSettings.setEnabled(true);
@@ -2776,7 +2778,7 @@ void TestEditorSymbolCompletion::test_doxygen_header_editing_areas()
         buffer = initial;
         return true;
     }, [](const QString &) { return 1; });
-    CppParser::parseFileBlocking(parser, "text.cpp", "");
+    parseFileBlockingForTest(parser, "text.cpp", "");
     QVERIFY(parser->findFunctionAt("text.cpp", 2));
     mEditor->setFilename("text.cpp");
     mEditor->setCppParser(parser);
@@ -2839,4 +2841,9 @@ void TestEditorSymbolCompletion::test_input_after_cpp_comment()
     QTest::keyPress(mEditor.get(),'{');
     QCOMPARE(mEditor->content(),text2);
 
+}
+
+void TestEditorSymbolCompletion::cleanup()
+{
+    cleanupParser();
 }

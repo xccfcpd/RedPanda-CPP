@@ -904,18 +904,21 @@ bool CppRefactor::findOccurrencesInProject(
         resultPosSets.append(std::move(posSet));
     }
 
-    auto restoreCurrentParse = finally([&parser, &editor] {
-        CppParser::parseFileBlocking(parser, editor->filename(),
-                                     editor->contextFile(), false);
+    const quint64 token = parser->freezeBlocking();
+    Q_ASSERT_X(token != 0, "findOccurrencesInProject",
+               "unexpected concurrent blocking session");
+    if (token == 0)
+        return false;
+    auto releaseToken = finally([&parser, token] {
+        parser->unFreezeBlocking(token);
+    });
+    auto restoreCurrentParse = finally([&parser, &editor, token] {
+        parser->parseFileBlocking(token, editor->filename(),
+                                  editor->contextFile(), false);
     });
     QHash<QString, std::shared_ptr<RefactorFileScan>> scanCache;
     for (const QString &translationUnit : translationUnits) {
-        CppParser::parseFileBlocking(parser, translationUnit, "", false);
-        if (!parser->freeze())
-            continue;
-        auto unfreeze = finally([&parser] {
-            parser->unFreeze();
-        });
+        parser->parseFileBlocking(token, translationUnit, "", false);
         QVector<PStatement> currentTargets = equivalentTargetsInCurrentParse(
                     parser, identities, translationUnit);
         if (currentTargets.isEmpty())
@@ -1334,6 +1337,28 @@ RenameResult CppRefactor::applyRename(
     if (prepared.isEmpty())
         return RenameResult::SymbolNotFound;
 
+    QVector<QPair<Editor *, bool>> savedAutoReparse;
+    for (const PreparedFile &item : prepared) {
+        if (!item.editor)
+            continue;
+        bool exists = false;
+        for (const auto &entry : savedAutoReparse) {
+            if (entry.first == item.editor) {
+                exists = true;
+                break;
+            }
+        }
+        if (exists)
+            continue;
+        savedAutoReparse.append({item.editor, item.editor->autoReparseEnabled()});
+        item.editor->setAutoReparseEnabled(false);
+    }
+    auto restoreAutoReparse = finally([&savedAutoReparse] {
+        for (const auto &entry : savedAutoReparse) {
+            if (entry.first)
+                entry.first->setAutoReparseEnabled(entry.second);
+        }
+    });
     QVector<PreparedFile *> applied;
     QVector<PreparedFile *> saved;
     auto rollback = [&] {

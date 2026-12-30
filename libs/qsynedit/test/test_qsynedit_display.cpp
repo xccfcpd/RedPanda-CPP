@@ -136,6 +136,7 @@ void TestQSyneditDisplay::initTestCase()
 
 void TestQSyneditDisplay::init()
 {
+    mEdit->setIndentStyle(IndentStyleType::Tab, 4);
     clearContent();
 }
 
@@ -2629,7 +2630,6 @@ void TestQSyneditDisplay::test_partial_fold_rescan()
 void TestQSyneditDisplay::test_public_edit_fold_rescan()
 {
     EditorOptions options = mEdit->getOptions();
-    options.setFlag(EditorOption::TabsToSpaces, false);
     mEdit->setOptions(options);
     auto verifyRescan = [&](const QString &name) {
         QList<std::tuple<int,int,bool>> partial = mEdit->foldRangesForTest();
@@ -3783,7 +3783,7 @@ void TestQSyneditDisplay::test_blank_line_indent_guide_modes()
     cf.rainbowIndents = false;
     cf.fillIndents = false;
     cf.indentGuidesColor = guideColor;
-    cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::LineStart;
+    cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::FollowNonBlankLineStart;
 
     const QStringList lines{
         QString(),                   // 0: top blank line
@@ -3832,17 +3832,19 @@ void TestQSyneditDisplay::test_blank_line_indent_guide_modes()
     const QList<int> firstOnly{refXs[0]};
     const QList<int> firstTwo{refXs[0], refXs[1]};
 
-    // Default is LineStart
-    QCOMPARE(cf.blankLineIndentGuideMode, BlankLineIndentGuideMode::LineStart);
-    QCOMPARE(guideXsAtRow(initialImage, 0), firstOnly);
+    // Default draws only the line-start guide if previous non-blank line has one
+    QCOMPARE(cf.blankLineIndentGuideMode, BlankLineIndentGuideMode::FollowNonBlankLineStart);
+    QCOMPARE(guideXsAtRow(initialImage, 0), none);
     QCOMPARE(guideXsAtRow(initialImage, 1), firstTwo);
     QCOMPARE(guideXsAtRow(initialImage, 2), firstOnly);
     QCOMPARE(guideXsAtRow(initialImage, 3), firstOnly);
     QCOMPARE(guideXsAtRow(initialImage, 4), firstOnly);
     QCOMPARE(guideXsAtRow(initialImage, 5), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 6), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 7), firstOnly);
     QCOMPARE(guideXsAtRow(initialImage, 8), none);
-    QCOMPARE(guideXsAtRow(initialImage, 9), firstOnly);
-    QCOMPARE(guideXsAtRow(initialImage, 10), firstOnly);
+    QCOMPARE(guideXsAtRow(initialImage, 9), none);
+    QCOMPARE(guideXsAtRow(initialImage, 10), none);
 
     cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::OwnIndent;
     QImage img = render();
@@ -3877,7 +3879,7 @@ void TestQSyneditDisplay::test_blank_line_indent_guide_modes()
     // Global indentGuides switch still gates vertical guides in every mode
     cf.indentGuides = false;
     for (BlankLineIndentGuideMode mode : {BlankLineIndentGuideMode::PreviousNonBlank,
-                                         BlankLineIndentGuideMode::LineStart,
+                                         BlankLineIndentGuideMode::FollowNonBlankLineStart,
                                          BlankLineIndentGuideMode::OwnIndent}) {
         cf.blankLineIndentGuideMode = mode;
         img = render();
@@ -3934,6 +3936,11 @@ void TestQSyneditDisplay::test_blank_line_indent_guide_modes()
     foldEditor.viewport()->render(&foldImage);
     const QList<int> blankAfterFoldXs = guideXsAtY(foldImage, 2, foldRowHeight - 1);
     QCOMPARE(blankAfterFoldXs, headerXs);
+
+    fcf.blankLineIndentGuideMode = BlankLineIndentGuideMode::FollowNonBlankLineStart;
+    foldEditor.setTopLineSegment(3, 0);
+    foldEditor.viewport()->render(&foldImage);
+    QCOMPARE(guideXsAtY(foldImage, 2, foldRowHeight - 1), headerXs);
 }
 
 void TestQSyneditDisplay::test_batched_highlight_preparation()
@@ -3982,6 +3989,93 @@ void TestQSyneditDisplay::test_batched_highlight_preparation()
     editor.viewport()->render(&image);
     QVERIFY(editor.preparedTexts.contains("valuepreedit"));
     QCOMPARE(editor.lineText(0), QString("value"));
+}
+
+
+void TestQSyneditDisplay::test_indent_guide_step_follows_indent_width()
+{
+    using QSynedit::BlankLineIndentGuideMode;
+    const QColor guideColor(255, 0, 128);
+    QSynEdit editor;
+    QFont font;
+    font.setFamily(defaultMonoFont());
+    font.setStyleStrategy(QFont::NoAntialias);
+    editor.setFont(font);
+    editor.setTabSize(4);
+    EditorOptions options = editor.getOptions();
+    options.setFlag(EditorOption::WordWrap, false);
+    editor.setOptions(options);
+    editor.setSyntaxer(std::make_shared<CppSyntaxer>());
+    auto &cf = editor.codeFolding();
+    cf.indentGuides = true;
+    cf.rainbowIndentGuides = false;
+    cf.rainbowIndents = false;
+    cf.fillIndents = false;
+    cf.indentGuidesColor = guideColor;
+
+    editor.resize(420, editor.textHeight() * 16);
+    auto guideXs = [&](int lineIndex, const QImage &image) {
+        QList<int> xs;
+        const int row = editor.lineToRow(lineIndex);
+        const int rowHeight = editor.textHeight();
+        const int yTop = row * rowHeight + 2;
+        const int yBottom = qMin((row + 1) * rowHeight - 1, image.height());
+        for (int x = 0; x < image.width(); ++x) {
+            for (int y = yTop; y < yBottom; ++y) {
+                if (image.pixelColor(x, y) == guideColor) {
+                    xs.append(x);
+                    break;
+                }
+            }
+        }
+        return xs;
+    };
+    auto render = [&]() {
+        QImage image(editor.viewport()->size(), QImage::Format_ARGB32);
+        editor.viewport()->render(&image);
+        return image;
+    };
+
+    // Spaces(3) guides sit on 0, 3, 6 grid and align with the 'i' of 3-space 'if'
+    cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::OwnIndent;
+    editor.setIndentStyle(IndentStyleType::Spaces, 3);
+    editor.loadContent({"if (a) {", "   if (b) {", "      f();", "   }", "}"});
+    QImage img = render();
+    const QList<int> xs1 = guideXs(1, img);
+    const QList<int> xs2 = guideXs(2, img);
+    QCOMPARE(xs1.size(), 1);
+    QCOMPARE(xs2.size(), 2);
+    QCOMPARE(xs2[0], xs1[0]);
+    QCOMPARE(xs2[1] - xs2[0], 3 * editor.spaceWidth());
+    QVERIFY(xs2[1] - xs2[0] != 4 * editor.spaceWidth());
+    const int guideOffset = xs2[1] - xs2[0];
+    const int charOffset = editor.charToGlyphLeft(1, 3) - editor.charToGlyphLeft(1, 0);
+    QVERIFY2(qAbs(guideOffset - charOffset) <= 2,
+             qPrintable(QString("guideOffset=%1 charOffset=%2").arg(guideOffset).arg(charOffset)));
+
+    // Tab style keeps guide step = tabSize even if indentWidth differs
+    editor.setIndentStyle(IndentStyleType::Tab, 3);
+    QCOMPARE(editor.indentStepWidth(), 4);
+    editor.loadContent({"if (a) {", "\tif (b) {", "\t\tf();", "}", "}"});
+    img = render();
+    const QList<int> tabXs1 = guideXs(1, img);
+    const QList<int> tabXs2 = guideXs(2, img);
+    QCOMPARE(tabXs1.size(), 1);
+    QCOMPARE(tabXs2.size(), 2);
+    QCOMPARE(tabXs2[1] - tabXs2[0], 4 * editor.spaceWidth());
+
+    // FollowNonBlankLineStart still draws at most the single column-0 guide on blank lines
+    cf.blankLineIndentGuideMode = BlankLineIndentGuideMode::FollowNonBlankLineStart;
+    for (int spacesWidth : {2, 3, 8}) {
+        editor.setIndentStyle(IndentStyleType::Spaces, spacesWidth);
+        editor.loadContent({"        a", "", "   "});
+        img = render();
+        const QList<int> nonBlankXs = guideXs(0, img);
+        QVERIFY(!nonBlankXs.isEmpty());
+        const QList<int> firstOnly{nonBlankXs[0]};
+        QCOMPARE(guideXs(1, img), firstOnly);
+        QCOMPARE(guideXs(2, img), firstOnly);
+    }
 }
 
 }

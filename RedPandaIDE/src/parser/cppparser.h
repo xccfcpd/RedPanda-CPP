@@ -30,6 +30,7 @@
 #include "cppexpressionevaluator.h"
 
 class CppParser;
+class CppFileParserThread;
 using PCppParser = std::shared_ptr<CppParser>;
 
 class CppParser : public QObject
@@ -114,7 +115,6 @@ public:
     bool hasPendingParseFileCommandForTest() const { QMutexLocker locker(&mMutex); return mLastParseFileCommand != nullptr; }
     void setAfterParsingReadHookForTest(std::function<void()> hook) { mAfterParsingReadHookForTest = std::move(hook); }
     void setBlockingWaitHookForTest(std::function<void()> hook) { mBlockingWaitHookForTest = std::move(hook); }
-    bool parseFileDirectForTest(const QString &fileName, const QString &contextFilename) { return parseFile(fileName, contextFilename, false); }
     int blockingWaiterCountForTest() const { QMutexLocker locker(&mMutex); return mBlockingWaiters; }
     static void resetApplicationExitFlagForTest();
 #endif
@@ -136,8 +136,6 @@ public:
     FunctionCallDisplay functionCallDisplay(const EvalResult &result) const;
     QVector<FunctionCallDisplay> functionCallDisplays(const QVector<EvalResult> &results) const;
     QString prettyPrintCall(const EvalResult &result) const;
-    bool enabled() const;
-    void setEnabled(bool newEnabled);
     void setOnGetFileStream(const GetFileStreamFunc &stream, const GetFileVersionFunc &version);
     const QSet<QString>& includePaths();
     const StatementModel &statementList() const;
@@ -154,9 +152,13 @@ public:
     bool sharedByFiles() const;
     void setSharedByFiles(bool newSharedByFiles);
 
-    bool parseFileBlocking(const QString &fileName,
-                         const QString &contextFilename, bool updateView = true);
-    static void parseFileBlocking(PCppParser parser, const QString &fileName,
+    // Blocking parse (freezeBlocking / parseFileBlocking(token) / unFreezeBlocking)
+    // must only be used on the GUI thread to avoid races.
+    quint64 freezeBlocking();
+    void unFreezeBlocking(quint64 token);
+    bool parseFileBlocking(quint64 token, const QString &fileName,
+                           const QString &contextFilename, bool updateView = true);
+    static bool parseFileBlocking(PCppParser parser, quint64 token, const QString &fileName,
                                   const QString &contextFilename, bool updateView = true);
     static void parseFileNonBlocking(PCppParser parser, const QString &fileName,
                                      const QString &contextFilename, bool updateView = true);
@@ -168,9 +170,8 @@ signals:
     void parseFinished(int total, int updateView);
 
 private:
-    bool parseFile(const QString& fileName, const QString& contextFilename, bool updateView);
     bool doParseFile(const QString &fileName, const QString &contextFilename, bool updateView);
-    PParseFileCommand retrievePendingParseFileCommand();
+    void runNonBlockingParseLoop();
     void internalParse(const QString& fileName);
     void collectPreprocessorStatements(
             const QVector<PreprocessedToken> &tokens,
@@ -236,7 +237,6 @@ private:
     int mSerialCount;
     QString mSerialId;
     int mUniqId;
-    bool mEnabled;
     bool mSharedByFiles;
     bool mIsSystemHeader;
     static std::atomic_bool sApplicationExiting;
@@ -250,6 +250,9 @@ private:
     bool mParsing;
     std::atomic_bool mStopParsing;
     PParseFileCommand mLastParseFileCommand;
+    CppFileParserThread *mNonBlockingThread = nullptr;
+    quint64 mBlockingToken = 0;
+    quint64 mNextBlockingToken = 0;
     mutable QRecursiveMutex mMutex;
     bool mDeferStatementInvalidation = false;
     QSet<QString> mDeferredInvalidationFiles;
@@ -266,16 +269,10 @@ private:
 class CppFileParserThread : public QThread {
     Q_OBJECT
 public:
-    explicit CppFileParserThread(PCppParser parser, const QString &fileName,
-                                 const QString &contextFilename, bool updateView,
-                                 QObject *parent = nullptr);
+    explicit CppFileParserThread(PCppParser parser, QObject *parent = nullptr);
     ~CppFileParserThread();
 private:
     PCppParser mParser;
-    QString mFileName;
-    QString mContextFilename;
-    bool mUpdateView;
-    int mId;
 protected:
     void run() override;
 };

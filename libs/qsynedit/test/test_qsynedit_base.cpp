@@ -47,7 +47,8 @@ void TestQSyneditBase::onLinesSplit(int mergedLine, int newLine)
 
 void TestQSyneditBase::onStatusChanged(StatusChanges change)
 {
-    mStatusChanges.append(change & ~(StatusChange::TopPos) & ~(StatusChange::LeftPos));
+    mStatusChanges.append(change & ~(StatusChange::TopPos) & ~(StatusChange::LeftPos)
+                         & ~(StatusChange::MultiLineModified));
 }
 
 void TestQSyneditBase::onReparsed(int start, int count)

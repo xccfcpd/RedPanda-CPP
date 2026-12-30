@@ -21,6 +21,24 @@ private slots:
     void test_batch_update_reparses_only_final_editor();
     void test_openedEditorsSnapshotBecomesNullWhenEditorIsDeleted();
     void test_caretEntryDoesNotKeepDanglingEditor();
+    void test_auto_reparse_switch_blocks_all_reparse_paths();
+    void test_reformat_and_save_reparse_once_without_switch();
+    void test_multi_line_modified_auto_reparse_frequency();
+    void test_trim_trailing_spaces_no_reparse();
+    void test_begin_update_restores_saved_auto_reparse_states();
+    void test_new_editor_assigns_panel_shared_parser();
+    void test_open_files_parses_only_final_editor_once();
+    void test_open_files_requests_layout_focus_and_parse_once();
+    void test_open_files_requests_already_open_and_default_target();
+    void test_open_files_requests_split_panels_readonly_and_parse_once();
+    void test_open_file_activation_and_single_file_reparse_counts();
+    void test_open_file_hidden_panel_parses_when_shown();
+    void test_refresh_non_project_parsers_reset_and_show_reparse();
+    void test_set_file_type_swaps_parser_via_manager_once();
+    void test_update_parser_for_editor_only_on_change();
+    void test_refresh_analysis_respects_individual_toggles();
+
+    void test_new_editor_default_indent_style();
 
 private:
     Editor *addEditor(const QString &fileName, const QStringList &content,
@@ -34,6 +52,8 @@ private:
     QWidget mPanel;
     EditorManager *mManager = nullptr;
     CodeCompletionSettings *mCompletionSettings = nullptr;
+    bool mSavedStubShareParser = false;
+    bool mSavedStubCompletionEnabled = false;
 };
 
 #endif // TEST_EDITOR_MANAGER_REPARSE_H
