@@ -7994,7 +7994,7 @@ void MainWindow::on_actionGoto_Definition_triggered()
 void MainWindow::on_actionFind_references_triggered()
 {
     Editor *editor = mEditorManager->getEditor();
-    if (!editor)
+    if (!editor || !editor->parser())
         return;
     CppRefactor refactor(mProject, openedEditorContentProvider(this),
                                      openedEditorProvider(this));
@@ -9314,7 +9314,8 @@ void MainWindow::on_actionRename_Symbol_triggered()
                 return;
             selectedOverloads = QVector<PStatement>{};
             for (int i = 0; i < list.count(); ++i) {
-                if (list.item(i)->checkState() == Qt::Checked)
+                QListWidgetItem *item = list.item(i);
+                if (item && item->checkState() == Qt::Checked)
                     selectedOverloads->append(overloads.at(i));
             }
         }

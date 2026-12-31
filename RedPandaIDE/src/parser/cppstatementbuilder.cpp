@@ -1217,7 +1217,7 @@ bool CppStatementBuilder::overridesBaseVirtual(
         const PStatement &clsScope, const PStatement &function,
         QSet<const AbstractStatement *> &visited) const
 {
-    if (!clsScope || clsScope->kind != StatementKind::Class)
+    if (!clsScope || !function || clsScope->kind != StatementKind::Class)
         return false;
     const QStringList &bases = static_cast<const ClassStatement *>(clsScope.get())->baseClasses;
     for (const QString &baseText : bases) {
@@ -1253,6 +1253,8 @@ bool CppStatementBuilder::overridesBaseVirtual(
 void CppStatementBuilder::applyVirtualProperties(
         const PStatement &statement, const StatementBuildContext &context) const
 {
+    if (!statement)
+        return;
     if (!isVirtualPropertyCandidate(statement)) {
         statement->properties.setFlag(StatementProperty::Virtual, false);
         statement->properties.setFlag(StatementProperty::Override, false);
