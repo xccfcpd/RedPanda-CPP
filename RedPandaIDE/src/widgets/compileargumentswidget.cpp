@@ -160,7 +160,9 @@ void CompileArgumentsWidget::resetUI(PCompilerSet pSet, const QMap<QString,QStri
             pTab->addTab(pWidget,pOption->section);
             pWidget->setLayout(new QGridLayout());
         }
-        QGridLayout *pLayout = static_cast<QGridLayout*>(pWidget->layout());
+        QGridLayout *pLayout = qobject_cast<QGridLayout*>(pWidget->layout());
+        if (!pLayout)
+            continue;
         int row = pLayout->rowCount();
         QLabel* keyLabel = new QLabel(pOption->key,pWidget);
         keyLabel->setVisible(false);

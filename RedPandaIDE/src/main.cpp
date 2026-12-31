@@ -272,7 +272,10 @@ QString getSettingFilename(const QString& filepath, bool& firstRun) {
                     "config/"  + APP_SETTSINGS_FILENAME;
         } else {
             QStringList appLocations = QStandardPaths::standardLocations(QStandardPaths::AppDataLocation);
-            filename =includeTrailingPathDelimiter(appLocations.first())
+            QString appDataDir = appLocations.isEmpty()
+                    ? QApplication::applicationDirPath()
+                    : appLocations.first();
+            filename =includeTrailingPathDelimiter(appDataDir)
                  + APP_SETTSINGS_FILENAME;
         }
     } else {
@@ -405,7 +408,8 @@ int main(int argc, char *argv[])
     QString settingFilename = getSettingFilename(QString(), firstRun);
     if (!usePortableConfigPath()) {
         QStringList documentLocations = QStandardPaths::standardLocations(QStandardPaths::DocumentsLocation);
-        QDir::setCurrent(documentLocations.first());
+        if (!documentLocations.isEmpty())
+            QDir::setCurrent(documentLocations.first());
     }
     if (settingFilename.isEmpty()) {
         lockFile.unlock();

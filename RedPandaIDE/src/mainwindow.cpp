@@ -59,6 +59,7 @@
 #include <QDialogButtonBox>
 #include <QListWidget>
 #include <QVBoxLayout>
+#include <QGridLayout>
 
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
@@ -8134,9 +8135,10 @@ void MainWindow::on_projectView_doubleClicked(const QModelIndex &index)
     ProjectModelNode * node = static_cast<ProjectModelNode*>(sourceIndex.internalPointer());
     if (!node)
         return;
-    if (node->isUnit) {
+    if (node->isUnit && mProject) {
         PProjectUnit unit = node->pUnit.lock();
-        mProject->openUnit(unit);
+        if (unit)
+            mProject->openUnit(unit);
     }
 }
 
@@ -9140,7 +9142,9 @@ void MainWindow::setDockMessagesToArea(const Qt::DockWidgetArea &area)
     setTabsInDockLocation(ui->tabMessages,effectiveArea);
     setSplitterInDockLocation(ui->splitterDebug,effectiveArea);
     setSplitterInDockLocation(ui->splitterProblem,effectiveArea);
-    QGridLayout* layout=(QGridLayout*)ui->panelProblemCase->layout();
+    QGridLayout* layout=qobject_cast<QGridLayout*>(ui->panelProblemCase->layout());
+    if (!layout)
+        return;
     layout->removeWidget(ui->widgetProblemCaseInputCaption);
     layout->removeWidget(ui->widgetProblemCaseOutputCaption);
     layout->removeWidget(ui->widgetProblemCaseExpectedCaption);

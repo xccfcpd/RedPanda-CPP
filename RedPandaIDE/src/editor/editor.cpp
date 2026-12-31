@@ -1074,12 +1074,14 @@ void Editor::keyPressEvent(QKeyEvent *event)
                     handled=true;
                     return;
                 }
-                if ((idCharPressed==0) && (ch=='%')
-                        && std::dynamic_pointer_cast<const QSynedit::GASSyntaxer>(syntaxer())->prefixRegisterNames()) {
-                    processCommand(QSynedit::EditCommand::Input,ch);
-                    showCompletion("",false,CodeCompletionType::KeywordsOnly);
-                    handled=true;
-                    return;
+                if ((idCharPressed==0) && (ch=='%')) {
+                    auto gasSyntaxer = std::dynamic_pointer_cast<const QSynedit::GASSyntaxer>(syntaxer());
+                    if (gasSyntaxer && gasSyntaxer->prefixRegisterNames()) {
+                        processCommand(QSynedit::EditCommand::Input,ch);
+                        showCompletion("",false,CodeCompletionType::KeywordsOnly);
+                        handled=true;
+                        return;
+                    }
                 }
             }
         }
@@ -3530,8 +3532,9 @@ void Editor::showCompletion(const QString& preWord,bool autoComplete, CodeComple
             if (type != CodeCompletionType::LiteralOperators)
                 return;
         } else if (type==CodeCompletionType::KeywordsOnly ) {
+            auto gasSyntaxer = std::dynamic_pointer_cast<const QSynedit::GASSyntaxer>(syntaxer());
             if (syntaxer()->language()==QSynedit::ProgrammingLanguage::GNU_Assembly
-                    && std::dynamic_pointer_cast<const QSynedit::GASSyntaxer>(syntaxer())->prefixRegisterNames() )
+                    && gasSyntaxer && gasSyntaxer->prefixRegisterNames() )
                 word = getWordAtPosition(this,caretPos(),pBeginPos,pEndPos, WordPurpose::wpATTASMKeywords);
             else if (fileType() == FileType::NASM && tokenType == QSynedit::TokenType::Preprocessor)
                 word = getWordAtPosition(this,caretPos(),pBeginPos,pEndPos, WordPurpose::wpATTASMKeywords);

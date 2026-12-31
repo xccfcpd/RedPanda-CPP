@@ -18,7 +18,8 @@ namespace QSynedit {
     int CppFormatter::calcIndentSpaces(int line, const QString &lineText, bool addIndent,
                                               const QSynEdit *editor)
     {
-        Q_ASSERT(editor!=nullptr);
+        if (!editor || !editor->syntaxer())
+            return 0;
 //        if (lineText.startsWith("//"))
 //            return 0;
         line = std::min(line, editor->lineCount());
@@ -26,6 +27,8 @@ namespace QSynedit {
             return 0;
         QSynedit::PSyntaxer pSyntaxer = editor->syntaxer()->createInstance();
         std::shared_ptr<CppSyntaxer> cppSyntaxer = std::dynamic_pointer_cast<CppSyntaxer>(pSyntaxer);
+        if (!cppSyntaxer)
+            return 0;
         // test if previous line ending with '\', keep originalSpaces
         if (line>=1) {
             PSyntaxState  statePrevLine = editor->lineSyntaxState(line-1);
@@ -176,11 +179,14 @@ namespace QSynedit {
 
     bool CppFormatter::shouldRecalcIndent(int line, const QSynEdit *editor)
     {
-        Q_ASSERT(editor!=nullptr);
+        if (!editor)
+            return false;
         Q_ASSERT(line>=0);
         if (line==0)
             return true;
         std::shared_ptr<const CppSyntaxer> cppSyntaxer = std::dynamic_pointer_cast<const CppSyntaxer>(editor->syntaxer());
+        if (!cppSyntaxer)
+            return true;
         // test if previous line ending with '\', keep original indents
         PSyntaxState  statePrevLine = editor->lineSyntaxState(line-1);
         if (cppSyntaxer->mergeWithNextLine(statePrevLine))
@@ -194,7 +200,11 @@ namespace QSynedit {
 
     int CppFormatter::findCommentStartLine(int searchStartLine, const QSynEdit* editor)
     {
+        if (!editor)
+            return searchStartLine < 0 ? 0 : searchStartLine;
         std::shared_ptr<const CppSyntaxer> cppSyntaxer = std::dynamic_pointer_cast<const CppSyntaxer>(editor->syntaxer());
+        if (!cppSyntaxer)
+            return searchStartLine < 0 ? 0 : searchStartLine;
         int commentStartLine = searchStartLine;
         PSyntaxState range;
         while (commentStartLine>=0) {

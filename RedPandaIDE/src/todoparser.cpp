@@ -249,7 +249,10 @@ PTodoItem TodoModel::getItem(const QModelIndex &index)
 {
     if (!index.isValid())
         return PTodoItem();
-    return getItems(mIsForProject)[index.row()];
+    const QList<PTodoItem> &items = getItems(mIsForProject);
+    if (index.row() < 0 || index.row() >= items.count())
+        return PTodoItem();
+    return items[index.row()];
 }
 
 QList<PTodoItem> &TodoModel::getItems(bool forProject)
@@ -287,8 +290,12 @@ QVariant TodoModel::data(const QModelIndex &index, int role) const
     const QList<PTodoItem> &items=getConstItems(mIsForProject);
     if (!index.isValid())
         return QVariant();
+    if (index.row() < 0 || index.row() >= items.count())
+        return QVariant();
     if (role==Qt::DisplayRole) {
         PTodoItem item = items[index.row()];
+        if (!item)
+            return QVariant();
         switch(index.column()) {
         case 0:
             return item->filename;

@@ -195,8 +195,11 @@ static QColor calcBackgroundColor(const QPalette &pal, const QWidget* widget)
 {
 #if QT_CONFIG(scrollarea)
     if (qobject_cast<const QScrollBar *>(widget) && widget->parent() &&
-            qobject_cast<const QAbstractScrollArea *>(widget->parent()->parent()))
-        return widget->parentWidget()->parentWidget()->palette().color(QPalette::Base);
+            qobject_cast<const QAbstractScrollArea *>(widget->parent()->parent())) {
+        QWidget *parentWidget = widget->parentWidget();
+        if (parentWidget && parentWidget->parentWidget())
+            return parentWidget->parentWidget()->palette().color(QPalette::Base);
+    }
 #else
     Q_UNUSED(widget);
 #endif

@@ -1249,7 +1249,8 @@ void GDBMIDebuggerClient::removeBreakpoint(PBreakpoint breakpoint)
 
 void GDBMIDebuggerClient::setBreakpointCondition(PBreakpoint breakpoint)
 {
-    Q_ASSERT(breakpoint!=nullptr);
+    if (!breakpoint)
+        return;
     QString condition = breakpoint->condition;
     if (condition.isEmpty()) {
         postCommand("-break-condition",
@@ -1280,6 +1281,8 @@ void GDBMIDebuggerClient::addWatch(const QString &expression)
 
 void GDBMIDebuggerClient::removeWatch(PWatchVar watchVar)
 {
+    if (!watchVar)
+        return;
     postCommand("-var-delete",QString("%1").arg(watchVar->name));
 }
 
@@ -1296,7 +1299,8 @@ void GDBMIDebuggerClient::addWatchpoint(const QString &watchExp)
 
 void GDBMIDebuggerClient::refreshWatch(PWatchVar var)
 {
-    Q_ASSERT(var!=nullptr);
+    if (!var)
+        return;
     postCommand("-var-update",
                 QString(" --all-values %1").arg(var->name));
 }

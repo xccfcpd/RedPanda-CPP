@@ -527,7 +527,7 @@ void Debugger::setBreakPointCondition(int index, const QString &condition, bool 
 {
     QMutexLocker locker{&mClientMutex};
     PBreakpoint breakpoint=mBreakpointModel->setBreakPointCondition(index,condition, forProject);
-    if (mClient)
+    if (mClient && breakpoint)
         mClient->setBreakpointCondition(breakpoint);
 }
 
@@ -923,14 +923,14 @@ std::shared_ptr<BreakpointModel> Debugger::breakpointModel()
 void Debugger::sendWatchCommand(PWatchVar var)
 {
     QMutexLocker locker{&mClientMutex};
-    if (mClient)
+    if (mClient && var)
         mClient->addWatch(var->expression);
 }
 
 void Debugger::sendRemoveWatchCommand(PWatchVar var)
 {
     QMutexLocker locker{&mClientMutex};
-    if (mClient)
+    if (mClient && var)
         mClient->removeWatch(var);
 }
 

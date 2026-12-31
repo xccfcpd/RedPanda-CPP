@@ -226,7 +226,8 @@ void CodeSnippetsModel::addSnippet(const QString &caption, const QString &prefix
 
 void CodeSnippetsModel::remove(int index)
 {
-    Q_ASSERT(index>=0 && index<mSnippets.count());
+    if (index < 0 || index >= mSnippets.count())
+        return;
     beginRemoveRows(QModelIndex(),index,index);
     mSnippets.removeAt(index);
     endRemoveRows();
@@ -263,7 +264,11 @@ QVariant CodeSnippetsModel::data(const QModelIndex &index, int role) const
     if (role==Qt::DisplayRole
             || role == Qt::EditRole) {
         int row = index.row();
+        if (row < 0 || row >= mSnippets.count())
+            return QVariant();
         PCodeSnippet snippet = mSnippets[row];
+        if (!snippet)
+            return QVariant();
         switch(index.column()) {
         case 0:
             return snippet->caption;
@@ -285,7 +290,11 @@ bool CodeSnippetsModel::setData(const QModelIndex &index, const QVariant &value,
     }
     if (role==Qt::EditRole) {
         int row = index.row();
+        if (row < 0 || row >= mSnippets.count())
+            return false;
         PCodeSnippet snippet = mSnippets[row];
+        if (!snippet)
+            return false;
         switch(index.column()) {
         case 0:
             snippet->caption = value.toString();

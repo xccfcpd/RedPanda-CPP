@@ -1030,12 +1030,16 @@ QMap<QString, QSet<QString> > LuaSyntaxer::scopedKeywords() const
 
 bool LuaSyntaxer::isCommentNotFinished(const PSyntaxState &state) const
 {
+    if (!state)
+        return false;
     return (state->state == RangeState::rsComment ||
             state->state == RangeState::rsLongComment);
 }
 
 bool LuaSyntaxer::isStringNotFinished(const PSyntaxState &state) const
 {
+    if (!state)
+        return false;
     return state->state == RangeState::rsString;
 }
 

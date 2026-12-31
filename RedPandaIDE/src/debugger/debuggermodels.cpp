@@ -438,7 +438,7 @@ PBreakpoint BreakpointModel::setBreakpointEnabled(int index, bool enabled, bool 
 PBreakpoint BreakpointModel::breakpoint(int index, bool forProject) const
 {
     const QList<PBreakpoint> list=breakpoints(forProject);
-    if (index<0 && index>=list.count())
+    if (index<0 || index>=list.count())
         return PBreakpoint();
     return list[index];
 }
@@ -964,9 +964,13 @@ void WatchModel::removeWatchVar(const QString &express)
 void WatchModel::removeWatchVar(const QModelIndex &index)
 {
     int r=index.row();
-    beginRemoveRows(QModelIndex(),r,r);
     QList<PWatchVar> &vars=(mIsForProject?mProjectWatchVars:mWatchVars);
+    if (r < 0 || r >= vars.count())
+        return;
     PWatchVar var = vars[r];
+    if (!var)
+        return;
+    beginRemoveRows(QModelIndex(),r,r);
     if (mVarIndex.contains(var->name))
         mVarIndex.remove(var->name);
     vars.removeAt(r);
@@ -1001,7 +1005,10 @@ PWatchVar WatchModel::findWatchVar(const QModelIndex &index)
     if (!index.isValid())
         return PWatchVar();
     int r=index.row();
-    return watchVars(mIsForProject)[r];
+    const QList<PWatchVar> &vars = watchVars(mIsForProject);
+    if (r < 0 || r >= vars.count())
+        return PWatchVar();
+    return vars[r];
 }
 
 PWatchVar WatchModel::findWatchVar(const QString &expr)

@@ -1224,6 +1224,8 @@ void GLSLSyntaxer::pushIndents(IndentType indentType, size_t lineSeq)
 
 bool GLSLSyntaxer::isCommentNotFinished(const PSyntaxState &state) const
 {
+    if (!state)
+        return false;
     return (state->state == RangeState::rsAnsiC ||
             state->state == RangeState::rsDirectiveComment||
             state->state == RangeState::rsCppComment);
@@ -1231,6 +1233,8 @@ bool GLSLSyntaxer::isCommentNotFinished(const PSyntaxState &state) const
 
 bool GLSLSyntaxer::isStringNotFinished(const PSyntaxState &state) const
 {
+    if (!state)
+        return false;
     return state->state == RangeState::rsMultiLineString;
 }
 

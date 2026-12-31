@@ -1043,7 +1043,7 @@ bool CppDeclarationParser::parseFunctionSuffix(TypeDerivation &function)
                 }
                 function.parameters.append(parameter);
             }
-            if (mCursor.consume("=")) {
+            if (!function.parameters.isEmpty() && mCursor.consume("=")) {
                 TokenCursor::Checkpoint defaultStart = mCursor.checkpoint();
                 skipExpression({",", ")"}, nullptr);
                 function.parameters.last().defaultArgumentText = readConsumedText(defaultStart);

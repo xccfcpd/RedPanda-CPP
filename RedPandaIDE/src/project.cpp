@@ -379,6 +379,8 @@ PProjectUnit Project::newUnit(PProjectModelNode parentNode, const QString& custo
 }
 
 Editor* Project::openUnit(PProjectUnit& unit, bool forceOpen) {
+    if (!unit)
+        return nullptr;
 
     if (!unit->fileName().isEmpty() && fileExists(unit->fileName())) {
         if (getFileType(unit->fileName())==FileType::Other) {
@@ -2494,15 +2496,15 @@ bool ProjectModel::insertRows(int row, int count, const QModelIndex &parent)
 
 bool ProjectModel::removeRows(int row, int count, const QModelIndex &parent)
 {
-    beginRemoveRows(parent,row,row+count-1);
-    if (!parent.isValid())
+    if (!parent.isValid() || row < 0 || count <= 0)
         return false;
     ProjectModelNode* parentNode = static_cast<ProjectModelNode*>(parent.internalPointer());
-    if (!parentNode)
+    if (!parentNode || row + count > parentNode->children.count())
         return false;
 
-    parentNode->children.removeAt(row);
-
+    beginRemoveRows(parent,row,row+count-1);
+    for (int i = 0; i < count; ++i)
+        parentNode->children.removeAt(row);
     endRemoveRows();
     return true;
 }
@@ -2854,7 +2856,7 @@ bool ProjectModel::canDropMimeData(const QMimeData * data, Qt::DropAction action
 //    }
     ProjectModelNode* p= static_cast<ProjectModelNode*>(idx.internalPointer());
     PProjectModelNode node = mProject->pointerToNode(p);
-    if (node->isUnit)
+    if (!node || node->isUnit)
         return false;
     QByteArray encoded = data->data(format);
     QDataStream stream(&encoded, QIODevice::ReadOnly);
@@ -2864,6 +2866,8 @@ bool ProjectModel::canDropMimeData(const QMimeData * data, Qt::DropAction action
         stream >> r >> c >> v;
         ProjectModelNode* droppedPointer= (ProjectModelNode*)(v);
         PProjectModelNode droppedNode = mProject->pointerToNode(droppedPointer);
+        if (!droppedNode)
+            return false;
         PProjectModelNode oldParent = droppedNode->parent.lock();
         if (oldParent == node)
             return false;
@@ -2893,29 +2897,32 @@ bool ProjectModel::dropMimeData(const QMimeData *data, Qt::DropAction action, in
         return false;
     ProjectModelNode* p= static_cast<ProjectModelNode*>(parent.internalPointer());
     PProjectModelNode node = mProject->pointerToNode(p);
+    if (!node)
+        return false;
 
     QByteArray encoded = data->data(format);
     QDataStream stream(&encoded, QIODevice::ReadOnly);
-    QVector<int> rows,cols;
     QVector<intptr_t> pointers;
     while (!stream.atEnd()) {
         qint32 r, c;
         quintptr v;
         stream >> r >> c >> v;
-        rows.append(r);
-        cols.append(c);
         pointers.append(v);
     }
     for (int i=pointers.count()-1;i>=0;i--) {
-        int r = rows[i];
         intptr_t v = pointers[i];
         ProjectModelNode* droppedPointer= (ProjectModelNode*)(v);
         PProjectModelNode droppedNode = mProject->pointerToNode(droppedPointer);
+        if (!droppedNode)
+            continue;
         PProjectModelNode oldParent = droppedNode->parent.lock();
         if (oldParent) {
+            const int oldRow = oldParent->children.indexOf(droppedNode);
+            if (oldRow < 0)
+                continue;
             QModelIndex oldParentIndex = getNodeIndex(oldParent.get());
-            beginRemoveRows(oldParentIndex,r,r);
-            oldParent->children.removeAt(r);
+            beginRemoveRows(oldParentIndex,oldRow,oldRow);
+            oldParent->children.removeAt(oldRow);
             endRemoveRows();
         }
         QModelIndex newParentIndex = getNodeIndex(node.get());

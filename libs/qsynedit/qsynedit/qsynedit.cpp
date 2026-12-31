@@ -5883,10 +5883,12 @@ void QSynEdit::doUndoItem()
         case ChangeReason::ColumnDelete: {
             std::shared_ptr<ColumnDeleteUndoItem> colItem =
                     std::dynamic_pointer_cast<ColumnDeleteUndoItem>(item);
-            Q_ASSERT(colItem);
+            if (!colItem)
+                break;
             const QStringList &text = item->changeText();
             const QList<int> &leftChars = colItem->perLineLeftChars();
-            Q_ASSERT(text.size() == leftChars.size());
+            if (text.size() != leftChars.size())
+                break;
             // reinsert the deleted text at the exact per-line positions
             // recorded by the deletion
             int line = std::min(item->changeStartPos().line,

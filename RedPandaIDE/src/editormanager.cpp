@@ -533,6 +533,8 @@ Editor* EditorManager::peerOf(const Editor *editor) const
             continue;
         for (int i=0;i<page->count();i++) {
             Editor *e = static_cast<Editor*>(page->widget(i));
+            if (!e)
+                continue;
             if (e != editor && e->document() == editor->document())
                 return e;
         }
@@ -1620,6 +1622,8 @@ bool EditorManager::saveAllForClose(bool force)
 {
     for (int i = 0; i < pageCount(); ++i) {
         Editor *editor = (*this)[i];
+        if (!editor)
+            continue;
         if (editor->modified() && !saveEditorForClose(editor, force))
             return false;
     }

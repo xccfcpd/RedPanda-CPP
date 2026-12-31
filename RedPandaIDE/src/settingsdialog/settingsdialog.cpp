@@ -314,6 +314,8 @@ bool SettingsDialog::setCurrentWidget(const QString &widgetName, const QString &
     QStandardItem* pGroupItem = items[0];
     for (int i=0;i<pGroupItem->rowCount();i++) {
         QStandardItem* pWidgetItem = pGroupItem->child(i);
+        if (!pWidgetItem)
+            continue;
         if (pWidgetItem->text() == widgetName) {
             ui->widgetsView->setCurrentIndex(pWidgetItem->index());
             showWidget(pWidgetItem->index());

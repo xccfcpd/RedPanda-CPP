@@ -1680,6 +1680,8 @@ bool CppSyntaxer::needsLineState() const
 
 bool CppSyntaxer::isCommentNotFinished(const PSyntaxState &state) const
 {
+    if (!state)
+        return false;
     return (state->state == RangeState::rsAnsiCComment ||
             state->state == RangeState::rsDirectiveComment||
             state->state == RangeState::rsDocstring ||
@@ -1688,11 +1690,15 @@ bool CppSyntaxer::isCommentNotFinished(const PSyntaxState &state) const
 
 bool CppSyntaxer::isStringNotFinished(const PSyntaxState &state) const
 {
+    if (!state)
+        return false;
     return (state->state == RangeState::rsString || state->state == RangeState::rsStringEscapeSeq);
 }
 
 bool CppSyntaxer::isDocstringNotFinished(const PSyntaxState &state) const
 {
+    if (!state)
+        return false;
     return state->state == RangeState::rsDocstring;
 }
 
