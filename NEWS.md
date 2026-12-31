@@ -1,5 +1,11 @@
 Red Panda C++ Version 4.0
 
+  - enhancement: Find References now lists the whole class family (class, constructors and destructors) from any of them, finds all same-scope overloads for non-virtual functions, and asks whether to include the override chain on virtual functions; Rename expands virtual override chains only and no longer links same-named non-virtual hiding functions across classes.
+  - fix: Find References and Rename for header `static` or anonymous-namespace symbols shared by multiple `.cpp` files now match shared declaration/definition positions across translation units so references in all including files are found and updated, while same-named `static` symbols in different `.cpp` files stay isolated.
+
+  - enhancement: Support the `__is_final` builtin, `std::is_final`, `is_final_v` and `__has_builtin(__is_final)`, and record `final` on classes and member functions.
+  - fix: Compute semantic `virtual`/`override` flags on statements (including `override` without `virtual`, pure virtual `= 0`, implicit overrides and implicit virtual destructors), and judge pure-virtual overrides by signature so abstract-class and trivial-destructor type traits no longer misclassify them; stop merging `friend` declarations into same-named member functions.
+
   - enhancement: Store indent style (Tab, or Spaces with a width that defaults to 4) per document, auto-detect it when opening disk files with fallback to the global default for new or unindented files, and show it in a status bar indicator and Edit menu that can also convert existing leading indentation after confirmation.
   - enhancement: Use the document indent style for autoindent, Tab/Shift+Tab block indent/unindent, Backspace/Delete space group deletion and indent guide spacing (replacing the global TabsToSpaces option, with legacy settings migrated), while Tab glyph display width remains controlled by Tab Width; global default indent setting (default Tab) lives in Editor Misc settings.
   - fix: Resolve parameter-list positions to their enclosing function scope so typing a parameter name does not trigger unwanted completion popups, and scope lookup for prototypes or lambda parameters maps to the owning function.
